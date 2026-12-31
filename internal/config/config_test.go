@@ -34,6 +34,15 @@ func TestLoad(t *testing.T) {
 	if c.Room != "ask" || c.Token != "apron_service_abc" || c.MaxQuestionAge != 10*time.Minute || c.StateDir != "/tmp/x" {
 		t.Errorf("config = %+v", c)
 	}
+	if c.FollowUp != 15*time.Minute {
+		t.Errorf("follow_up = %v, want 15m by default", c.FollowUp)
+	}
+	// "0" is never, which the bot takes as less than nothing.
+	off, err := Load(write(t, "off.toml", "room = \"ask\"\nallow = [\"lars\"]\nfollow_up = \"0\"\n", 0o600),
+		env(map[string]string{"APRON_URL": "ws://127.0.0.1:8080/ws", "APRON_TOKEN_FILE": tokenFile}))
+	if err != nil || off.FollowUp >= 0 {
+		t.Errorf("follow_up = \"0\" gave %v, %v; want less than 0 and no error", off.FollowUp, err)
+	}
 }
 
 func TestLoadRefuses(t *testing.T) {
@@ -50,6 +59,7 @@ func TestLoadRefuses(t *testing.T) {
 		"a system identity": {"room = \"ask\"\nallow = [\"~server\"]\n", full, "not a person"},
 		"an unknown key":    {good + "rooom = 1\n", full, "does not know"},
 		"a bad duration":    {good + "max_question_age = \"soon\"\n", full, "not a duration"},
+		"a bad follow_up":   {good + "follow_up = \"-1m\"\n", full, "follow_up"},
 		"a readable token":  {good, map[string]string{"APRON_URL": "ws://x/ws", "APRON_TOKEN_FILE": open}, "readable by others"},
 		"an unpriced model": {good + "model = \"claude-sonnet-5-6\"\n", full, "[price]"},
 		"debug in the room": {good + "debug_room = \"#Ask\"\n", full, "debug_room"},

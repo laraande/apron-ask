@@ -59,6 +59,9 @@ type world struct {
 	traces *trace.Store
 	// idle, if set, is how long a thread may be idle.
 	idle time.Duration
+	// followUp, if set, is how long a message that replies to nothing
+	// still continues a conversation; less than 0 is never.
+	followUp time.Duration
 	// noDebug runs the bot without a debug room.
 	noDebug bool
 	// answerer, if set, answers in place of the canned one.
@@ -139,9 +142,10 @@ func (w *world) startWith(url string) (*chat.Service, error) {
 		DebugRoom:   debugRoom,
 		Traces:      w.traces,
 		Room:        "ask",
-		Allow:       []string{"lars", "robo"},
+		Allow:       []string{"lars", "ada", "robo"},
 		StateDir:    w.dir,
 		SessionIdle: w.idle,
+		FollowUp:    w.followUp,
 		Answerer:    answerer,
 		Log:         slog.New(slog.NewTextHandler(w.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	})
@@ -999,6 +1003,8 @@ func said(request answer.Request) []string {
 
 func TestRepliesInTheRoomContinueTheWholeConversation(t *testing.T) {
 	w := newWorld(t)
+	// Only replies continue a conversation here, to tell what they bring.
+	w.followUp = -1
 	seen := &about{}
 	w.answerer = seen
 	w.start()
@@ -1037,21 +1043,122 @@ func TestRepliesInTheRoomContinueTheWholeConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.lars.Message(fromBot(question))
-	ask("In columns?", question)
+	columns := ask("In columns?", question)
 	want = []string{"user: How long is a title?", "bot: **About** `How long is a title?`, in short:"}
 	if got := said(seen.last()); !slices.Equal(got, want) {
 		t.Errorf("a reply to a question came after\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 
-	// A message that replies to nothing is a new question.
+	// The answer to a question that was itself replied to is not lost
+	// from the middle of a chain.
+	ask("And in bytes?", columns.MessageID)
+	want = []string{
+		"user: How long is a title?", "bot: **About** `How long is a title?`, in short:",
+		"user: In columns?", "bot: **About** `In columns?`, in short:",
+	}
+	if got := said(seen.last()); !slices.Equal(got, want) {
+		t.Errorf("a reply to the second answer came after\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	// With follow_up off, a message that replies to nothing is a new
+	// question.
 	ask("And now?", 0)
 	if got := said(seen.last()); len(got) != 0 {
 		t.Errorf("a question that replies to nothing came after %v", got)
 	}
 }
 
+// One message after another in the room, with no reply, is one
+// conversation: what the asker and the bot said before goes with each.
+func TestMessagesInARowContinueTheConversation(t *testing.T) {
+	w := newWorld(t)
+	seen := &about{}
+	w.answerer = seen
+	w.start()
+	ada := w.server.Member("ada")
+	if err := ada.Call("room_join", apron.RoomJoinParams{RoomID: w.room}, nil); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(c *aprondtest.Client, text string, to apron.LogID) apron.Message {
+		t.Helper()
+		var options []aprond.PostOption
+		if to != 0 {
+			options = append(options, aprond.ReplyTo(to))
+		}
+		id, err := c.Post(w.room, text, options...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w.lars.Message(fromBot(id))
+	}
+	check := func(what string, want ...string) {
+		t.Helper()
+		if got := said(seen.last()); !slices.Equal(got, want) {
+			t.Errorf("%s came after\n%s\nwant\n%s", what, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+	log, logAnswer := "user: Does tui have a log for errors?", "bot: **About** `Does tui have a log for errors?`, in short:"
+	what, whatAnswer := "user: What goes in the log?", "bot: **About** `What goes in the log?`, in short:"
+	there, thereAnswer := "user: Do permission errors show up there?", "bot: **About** `Do permission errors show up there?`, in short:"
+
+	ask(w.lars, "Does tui have a log for errors?", 0)
+	check("the first question")
+	// Someone else's conversation is her own: it starts with nothing, and
+	// is no part of lars's.
+	ask(ada, "What is a room?", 0)
+	check("another asker's first question")
+	ask(w.lars, "What goes in the log?", 0)
+	check("the second message", log, logAnswer)
+	third := ask(w.lars, "Do permission errors show up there?", 0)
+	check("the third message", log, logAnswer, what, whatAnswer)
+	// A request for the debug log, and the links it gets, are no part of
+	// it, and do not end it.
+	ask(w.lars, "debug", third.MessageID)
+	latest := ask(w.lars, "Is that logged on this machine?", 0)
+	check("the message after a request for the debug log", log, logAnswer, what, whatAnswer, there, thereAnswer)
+	ask(ada, "And a thread?", 0)
+	check("another asker's second message", "user: What is a room?", "bot: **About** `What is a room?`, in short:")
+
+	// A thread started on the latest answer brings all of it too.
+	thread := w.startThread(w.lars, "About Is that logged on this machine?")
+	id, err := w.lars.Post(thread, "Where exactly?", aprond.ReplyTo(latest.MessageID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.lars.Message(fromBot(id))
+	check("the thread's first post", log, logAnswer, what, whatAnswer, there, thereAnswer,
+		"user: Is that logged on this machine?", "bot: **About** `Is that logged on this machine?`, in short:")
+}
+
+// After a while without an answer, a message that replies to nothing is
+// a new question.
+func TestFollowUpEndsAfterAWhile(t *testing.T) {
+	w := newWorld(t)
+	w.followUp = 50 * time.Millisecond
+	seen := &about{}
+	w.answerer = seen
+	w.start()
+	first, err := w.lars.Post(w.room, "Does tui have a log for errors?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.lars.Message(fromBot(first))
+	time.Sleep(400 * time.Millisecond)
+	second, err := w.lars.Post(w.room, "How long is a title?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.lars.Message(fromBot(second))
+	if got := said(seen.last()); len(got) != 0 {
+		t.Errorf("a question long after the last answer came after %v", got)
+	}
+}
+
 func TestThreadWithNoReplyStartsFromWhatItsTitleNames(t *testing.T) {
 	w := newWorld(t)
+	// Each question in the room stands alone here, to tell what a title
+	// finds.
+	w.followUp = -1
 	seen := &about{}
 	w.answerer = seen
 	w.start()

@@ -10,9 +10,12 @@ and reads whatever folders it is given.
 
 - You post a question in one room, such as `ask`. The bot reacts with 👀 and
   answers there, as a reply to your question.
-- To keep talking, start a thread on the answer. The bot joins it and answers
-  every message of yours there, with no mention. Leaving the thread ends the
-  conversation; so does a day without an answer.
+- To keep talking, type the next message: for 15 minutes after an answer, a
+  message of yours continues that conversation. A reply to an older answer
+  continues that one.
+- For a longer conversation, start a thread on the answer. The bot joins it
+  and answers every message of yours there, with no mention. Leaving the
+  thread ends the conversation; so does a day without an answer.
 - It answers with Claude Haiku 5.5 from the folders in its configuration,
   through three tools that list, search and read inside them and do nothing
   else. Answers cite `path:line`, and the bot checks that each reference

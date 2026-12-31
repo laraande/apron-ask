@@ -48,6 +48,11 @@ type Options struct {
 	// bot's before its session ends, as it does when the asker leaves:
 	// someone who closes their client has not left. 0 is never.
 	SessionIdle time.Duration
+	// FollowUp is how long after an answer in the ask room a message of
+	// its asker's that replies to nothing still continues the
+	// conversation. 0 is 15 minutes; less than 0 is never, and then each
+	// such message is a new question.
+	FollowUp time.Duration
 	// DebugRoom is the room the bot posts what each answer took to: its
 	// room_id or its title, made when there is none. Empty is no such room.
 	DebugRoom string
@@ -143,6 +148,9 @@ func Start(ctx context.Context, dial apron.Dialer, o Options) (*Service, error) 
 	}
 	if o.MaxQuestionAge <= 0 {
 		o.MaxQuestionAge = time.Hour
+	}
+	if o.FollowUp == 0 {
+		o.FollowUp = 15 * time.Minute
 	}
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
@@ -533,12 +541,17 @@ func (s *Service) answered(roomID string, session Session, m apron.Message) {
 
 // prior returns the conversation before m, oldest first, for the prompt:
 // the question and answer in the ask room that a thread, or a reply,
-// continues, and then what was said in the thread. Only messages of the
-// people the bot answers, and its own answers, are part of it: what
-// anyone else wrote in a thread never reaches the model.
+// continues, and then what was said in the thread. A question in the ask
+// room that replies to nothing continues what its asker and the bot said
+// just before (carried). Only messages of the people the bot answers, and
+// its own answers, are part of it: what anyone else wrote never reaches
+// the model.
 func (s *Service) prior(ctx context.Context, roomID string, session Session, m apron.Message) []answer.Turn {
 	if roomID == s.room {
-		return s.chain(ctx, m.ReplyTo.MessageID)
+		if m.ReplyTo.MessageID != 0 {
+			return s.chain(ctx, m.ReplyTo.MessageID)
+		}
+		return s.chain(ctx, s.carried(ctx, s.latest(ctx), m))
 	}
 	turns := s.chain(ctx, apron.LogID(session.Root))
 	var history apron.HistoryResult
@@ -575,20 +588,26 @@ const recent = 100
 
 // chain returns the conversation in the ask room that the message id
 // ends, oldest first: each message replies to the one before it, back to
-// a question that replies to nothing. Where it ends at a question, the
-// bot's answer to it is added. It stops at a message of someone the bot
-// does not answer, and holds no request for the debug log; nothing when
-// id names no message.
+// a question that replies to nothing, and from there to what that
+// question carried on from (carried), if anything. Where it ends at a
+// question, the bot's answer to it is added. It stops at a message of
+// someone the bot does not answer, and holds no request for the debug
+// log; nothing when id names no message.
 func (s *Service) chain(ctx context.Context, id apron.LogID) []answer.Turn {
 	self := s.bot.UserID()
-	var messages []apron.Message
+	var messages, room []apron.Message
 	for len(messages) < maxChain {
 		m, ok := s.message(ctx, id)
 		if !ok || m.From.UserID != self && !s.allowed(ctx, m) {
 			break
 		}
 		messages = append(messages, m)
-		id = m.ReplyTo.MessageID
+		if id = m.ReplyTo.MessageID; id == 0 && m.From.UserID != self {
+			if room == nil {
+				room = s.latest(ctx)
+			}
+			id = s.carried(ctx, room, m)
+		}
 	}
 	if len(messages) == 0 {
 		return nil
@@ -610,8 +629,44 @@ func (s *Service) chain(ctx context.Context, id apron.LogID) []answer.Turn {
 			continue
 		}
 		turns = append(turns, answer.Turn{Assistant: m.From.UserID == self, Text: m.Body.Text})
+		// A question that was replied to itself, and not its answer, was
+		// answered all the same.
+		if i+1 < len(messages) && m.From.UserID != self && messages[i+1].From.UserID != self {
+			if reply, ok := s.answerTo(ctx, m.MessageID); ok {
+				turns = append(turns, answer.Turn{Assistant: true, Text: reply.Body.Text})
+			}
+		}
 	}
 	return turns
+}
+
+// carried returns the answer of the bot's that the question m of the ask
+// room continues without saying so, 0 for none: m replies to nothing, and
+// it is the bot's latest answer before m to a question of the same
+// asker's, given no longer than FollowUp before m. Someone who goes on
+// typing after an answer is still in that conversation, though only a
+// reply says it. room is the ask room's latest messages.
+func (s *Service) carried(ctx context.Context, room []apron.Message, m apron.Message) apron.LogID {
+	if m.ReplyTo.MessageID != 0 || s.options.FollowUp < 0 {
+		return 0
+	}
+	self := s.bot.UserID()
+	var found apron.LogID
+	for _, reply := range room {
+		if reply.From.UserID != self || reply.MessageID >= m.MessageID || reply.MessageID <= found {
+			continue
+		}
+		if m.Created().Sub(reply.Created()) > s.options.FollowUp {
+			continue
+		}
+		at := slices.IndexFunc(room, func(q apron.Message) bool { return q.MessageID == reply.ReplyTo.MessageID })
+		// The links a request for the debug log got are no answer.
+		if at < 0 || room[at].From.UserID != m.From.UserID || debugRequest(room[at].Body.Text) {
+			continue
+		}
+		found = reply.MessageID
+	}
+	return found
 }
 
 // latest returns the ask room's latest messages, as they were first
