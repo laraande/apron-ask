@@ -460,8 +460,9 @@ func (s *Service) answer(ctx context.Context, roomID string, m apron.Message) {
 	if err := s.bot.Typing(ctx, roomID, 30*time.Second); err != nil {
 		log.Debug("showing typing", "error", errClass(err))
 	}
-	if roomID != s.room && session.Root == 0 && session.Answered == 0 {
-		// A thread's first post replies to what the thread continues.
+	if roomID != s.room && session.Answered == 0 && m.ReplyTo.MessageID != 0 {
+		// A thread's first post replies to what the thread continues. Where
+		// it replies to nothing, what the thread's title named stands.
 		session.Root = int64(m.ReplyTo.MessageID)
 	}
 	started := time.Now()
@@ -527,9 +528,9 @@ func (s *Service) answered(roomID string, session Session, m apron.Message) {
 // anyone else wrote in a thread never reaches the model.
 func (s *Service) prior(ctx context.Context, roomID string, session Session, m apron.Message) []answer.Turn {
 	if roomID == s.room {
-		return s.exchange(ctx, m.ReplyTo.MessageID)
+		return s.chain(ctx, m.ReplyTo.MessageID)
 	}
-	turns := s.exchange(ctx, apron.LogID(session.Root))
+	turns := s.chain(ctx, apron.LogID(session.Root))
 	var history apron.HistoryResult
 	if err := s.call(ctx, "", "history", apron.HistoryParams{RoomID: roomID, Limit: 200}, &history); err != nil {
 		s.log.Warn("reading a thread", "thread", roomID, "error", errClass(err))
@@ -555,24 +556,107 @@ func (s *Service) prior(ctx context.Context, roomID string, session Session, m a
 	return turns
 }
 
-// exchange returns a question asked in the ask room and the bot's answer
-// to it, given the id of either; nothing when id names neither.
-func (s *Service) exchange(ctx context.Context, id apron.LogID) []answer.Turn {
-	first, ok := s.message(ctx, id)
-	if !ok {
-		return nil
-	}
-	if first.From.UserID != s.bot.UserID() {
-		if s.allowed(ctx, first) {
-			return []answer.Turn{{Text: first.Body.Text}}
+// maxChain is how many messages of a chain of replies are followed back.
+const maxChain = 24
+
+// recent is how many of the ask room's latest messages are looked through
+// for an answer to a question, or for what a thread was started on.
+const recent = 100
+
+// chain returns the conversation in the ask room that the message id
+// ends, oldest first: each message replies to the one before it, back to
+// a question that replies to nothing. Where it ends at a question, the
+// bot's answer to it is added. It stops at a message of someone the bot
+// does not answer, and holds no request for the debug log; nothing when
+// id names no message.
+func (s *Service) chain(ctx context.Context, id apron.LogID) []answer.Turn {
+	self := s.bot.UserID()
+	var messages []apron.Message
+	for len(messages) < maxChain {
+		m, ok := s.message(ctx, id)
+		if !ok || m.From.UserID != self && !s.allowed(ctx, m) {
+			break
 		}
+		messages = append(messages, m)
+		id = m.ReplyTo.MessageID
+	}
+	if len(messages) == 0 {
 		return nil
 	}
-	turns := []answer.Turn{{Assistant: true, Text: first.Body.Text}}
-	if question, ok := s.message(ctx, first.ReplyTo.MessageID); ok && s.allowed(ctx, question) {
-		turns = slices.Insert(turns, 0, answer.Turn{Text: question.Body.Text})
+	slices.Reverse(messages)
+	if last := messages[len(messages)-1]; last.From.UserID != self {
+		if reply, ok := s.answerTo(ctx, last.MessageID); ok {
+			messages = append(messages, reply)
+		}
+	}
+	var turns []answer.Turn
+	for i := 0; i < len(messages); i++ {
+		m := messages[i]
+		if m.From.UserID != self && debugRequest(m.Body.Text) {
+			// Neither it nor the links it got are part of the conversation.
+			if i+1 < len(messages) && messages[i+1].From.UserID == self {
+				i++
+			}
+			continue
+		}
+		turns = append(turns, answer.Turn{Assistant: m.From.UserID == self, Text: m.Body.Text})
 	}
 	return turns
+}
+
+// latest returns the ask room's latest messages, as they were first
+// posted and with text.
+func (s *Service) latest(ctx context.Context) []apron.Message {
+	var history apron.HistoryResult
+	if err := s.call(ctx, "", "history", apron.HistoryParams{RoomID: s.room, Limit: recent}, &history); err != nil {
+		s.log.Warn("reading the room", "error", errClass(err))
+		return nil
+	}
+	return slices.DeleteFunc(history.Messages, func(m apron.Message) bool { return !m.IsNew() || m.Body.Text == "" })
+}
+
+// answerTo returns the bot's answer to a question of the ask room, among
+// the room's latest messages.
+func (s *Service) answerTo(ctx context.Context, question apron.LogID) (apron.Message, bool) {
+	for _, m := range s.latest(ctx) {
+		if m.From.UserID == s.bot.UserID() && m.ReplyTo.MessageID == question {
+			return m, true
+		}
+	}
+	return apron.Message{}, false
+}
+
+// startedOn returns the message of the ask room that a thread with this
+// title was started on, 0 for none. A client that starts a thread from a
+// message titles it with the message's first line, cut short, and the
+// asker may type more after it; the first post in the thread is meant to
+// reply to the message, and this is for when it does not. Of the room's
+// latest questions and answers, it is the one whose first line shares
+// the longest beginning with the title, the newest of equals.
+func (s *Service) startedOn(ctx context.Context, title string) int64 {
+	want := plain(title)
+	if len(want) == 0 {
+		return 0
+	}
+	var found apron.LogID
+	longest := 0
+	for _, m := range s.latest(ctx) {
+		if m.From.UserID != s.bot.UserID() && (!s.allowed(ctx, m) || debugRequest(m.Body.Text)) {
+			continue
+		}
+		line := plain(firstLine(m.Body.Text))
+		n := 0
+		for n < len(want) && n < len(line) && want[n] == line[n] {
+			n++
+		}
+		if !sameStart(n, len(want), len(line)) {
+			continue
+		}
+		if n > longest || n == longest && m.MessageID > found {
+			found, longest = m.MessageID, n
+		}
+	}
+	return int64(found)
 }
 
 // message returns a message of the ask room, as it was first posted.
@@ -688,11 +772,12 @@ func (s *Service) adopt(ctx context.Context, thread string) bool {
 		return false
 	}
 	joined := slices.ContainsFunc(rooms.Joined, func(r apron.RoomView) bool { return r.RoomID == thread })
-	asker := ""
+	asker, title := "", ""
 	for _, r := range slices.Concat(rooms.Joined, rooms.NotJoined) {
 		if r.RoomID != thread || r.ParentRoomID != s.room || strings.HasPrefix(r.Title, closedPrefix) {
 			continue
 		}
+		title = r.Title
 		for _, member := range r.Members {
 			if asker == "" && slices.Contains(s.options.Allow, member.UserID) && !slices.Contains(member.Roles, "bot") {
 				asker = member.UserID
@@ -729,11 +814,15 @@ func (s *Service) adopt(ctx context.Context, thread string) bool {
 			waiting = append(waiting, m)
 		}
 	}
+	if session.Root == 0 {
+		// No post in it replies to what it continues: its title may say.
+		session.Root = s.startedOn(ctx, title)
+	}
 	if err := s.store.put(session); err != nil {
 		s.log.Error("saving the session", "thread", thread, "error", err.Error())
 		return false
 	}
-	s.log.Info("joined a thread", "thread", thread, "asker", asker)
+	s.log.Info("joined a thread", "thread", thread, "asker", asker, "continues", session.Root != 0)
 	for _, m := range waiting {
 		if int64(m.MessageID) > session.Answered && !s.tooOld(m) {
 			s.enqueue(thread, func() { s.answer(s.ctx, thread, m) })
