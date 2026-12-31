@@ -1,0 +1,821 @@
+// Package chat is the bot in the chat room. It answers each question
+// asked in one room there, as a reply to it. Someone who wants to go on
+// starts a thread under that room: the bot joins it, answers every message
+// of theirs in it without being mentioned, and ends the conversation when
+// they leave.
+//
+// It is a bot of package apron/bot, on whatever connection its Dialer
+// opens. What it keeps between runs is in one folder: its place in the log
+// (the bot's Cursor) and its open threads (sessions.json), with ids and
+// times only.
+package chat
+
+import (
+	"cmp"
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/apron-chat/apron-server-go/apron"
+	"github.com/apron-chat/apron-server-go/apron/bot"
+	"github.com/apron-chat/apron-server-go/apron/feed"
+
+	"github.com/laraande/apron-ask/internal/answer"
+	"github.com/laraande/apron-ask/internal/trace"
+)
+
+// Options configure a Service.
+type Options struct {
+	// Room is the room questions are asked in: its room_id or its title.
+	Room string
+	// Allow are the user_ids the bot answers.
+	Allow []string
+	// StateDir is the folder the bot keeps its place and its sessions in.
+	StateDir string
+	// MaxQuestionAge is how old a question may be when the bot gets to it;
+	// 0 is an hour.
+	MaxQuestionAge time.Duration
+	// SessionIdle is how long a thread may go without an answer of the
+	// bot's before its session ends, as it does when the asker leaves:
+	// someone who closes their client has not left. 0 is never.
+	SessionIdle time.Duration
+	// DebugRoom is the room the bot posts what each answer took to: its
+	// room_id or its title, made when there is none. Empty is no such room.
+	DebugRoom string
+	// Traces, if set, keeps all that went into each answer.
+	Traces *trace.Store
+	// Answerer makes the answers.
+	Answerer answer.Answerer
+	// Log gets what the bot does, without what anyone wrote, the server's
+	// address, or the token. Nil discards it.
+	Log *slog.Logger
+}
+
+// requestTimeout bounds each request to the server.
+const requestTimeout = 15 * time.Second
+
+// Service is the running bot.
+type Service struct {
+	options Options
+	log     *slog.Logger
+	store   *store
+	bot     *bot.Bot
+
+	// ready is closed once room is set, which the handlers wait for.
+	ready chan struct{}
+	room  string
+	// debug is the debug room's room_id, "" when there is none.
+	debug string
+
+	// queues holds the work of each room, so that one answer is written
+	// at a time in it.
+	mu     sync.Mutex
+	queues map[string]*queue
+	// flagged holds who has marked which answer as wrong.
+	flagged map[string]bool
+	work    sync.WaitGroup
+
+	cursor *cursor
+
+	// ctx ends when the bot is closed: the work in the queues runs under
+	// it, not under the context of what queued it.
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	// bots remembers, for a while, whether a user is a bot.
+	botsMu sync.Mutex
+	bots   map[string]botCheck
+}
+
+// botCheck is whether a user was a bot when the bot last asked.
+type botCheck struct {
+	bot bool
+	at  time.Time
+}
+
+// botCheckFor is how long a botCheck is good for.
+const botCheckFor = 10 * time.Minute
+
+// cursor is the bot's place in the log, in a file. Once it is closed it
+// saves nothing more, and close waits for a save that is being written, so
+// that nothing is written to the state folder after Close returns.
+type cursor struct {
+	file feed.Cursor
+
+	mu     sync.Mutex
+	closed bool
+}
+
+func (c *cursor) Load(ctx context.Context) (apron.LogID, error) { return c.file.Load(ctx) }
+
+func (c *cursor) Save(ctx context.Context, id apron.LogID) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil
+	}
+	return c.file.Save(ctx, id)
+}
+
+func (c *cursor) close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
+}
+
+// Start connects the bot with dial, joins the room, and starts answering.
+// It returns once the bot is ready, or with why it is not.
+func Start(ctx context.Context, dial apron.Dialer, o Options) (*Service, error) {
+	if o.Answerer == nil || o.Room == "" || o.StateDir == "" {
+		return nil, errors.New("chat: Room, StateDir and Answerer are required")
+	}
+	if o.MaxQuestionAge <= 0 {
+		o.MaxQuestionAge = time.Hour
+	}
+	if o.Log == nil {
+		o.Log = slog.New(slog.DiscardHandler)
+	}
+	if err := os.MkdirAll(o.StateDir, 0o700); err != nil {
+		return nil, fmt.Errorf("chat: making the state folder: %w", err)
+	}
+	st, err := openStore(filepath.Join(o.StateDir, "sessions.json"))
+	if err != nil {
+		return nil, fmt.Errorf("chat: reading the sessions: %w", err)
+	}
+	s := &Service{
+		options: o, log: o.Log, store: st, ready: make(chan struct{}),
+		queues: map[string]*queue{}, flagged: map[string]bool{}, bots: map[string]botCheck{},
+		cursor: &cursor{file: feed.File(filepath.Join(o.StateDir, "cursor"))},
+	}
+	s.ctx, s.cancel = context.WithCancel(context.Background())
+	s.bot, err = bot.Start(dial, bot.Options{
+		OnMessage: s.onMessage,
+		OnEvent:   s.onEvent,
+		OnFrame:   s.onFrame,
+		OnError: func(_ context.Context, _ *bot.Bot, err error) {
+			s.log.Warn("recovering", "error", errClass(err))
+		},
+		Cursor: s.cursor,
+	})
+	if err != nil {
+		s.cancel()
+		return nil, err
+	}
+	if err := s.enter(ctx); err != nil {
+		s.Close()
+		return nil, err
+	}
+	close(s.ready)
+	if o.SessionIdle > 0 {
+		s.work.Go(s.expire)
+	}
+	return s, nil
+}
+
+// expire ends the sessions of the threads that have been idle too long,
+// now and from time to time, until the bot is closed.
+func (s *Service) expire() {
+	idle := s.options.SessionIdle
+	every := time.NewTicker(min(max(idle/4, 20*time.Millisecond), 10*time.Minute))
+	defer every.Stop()
+	for {
+		for _, session := range s.store.all() {
+			if time.Since(session.LastActive) <= idle {
+				continue
+			}
+			s.enqueue(session.Thread, func() {
+				// An answer written meanwhile keeps the session.
+				if now, ok := s.store.get(session.Thread); ok && time.Since(now.LastActive) > idle {
+					s.end(s.ctx, now, "idle")
+				}
+			})
+		}
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-every.C:
+		}
+	}
+}
+
+// enter finds the room, joins it, leaves every other room the bot is in
+// that is not one of its threads, and takes up the threads started while
+// it was away.
+func (s *Service) enter(ctx context.Context) error {
+	var rooms apron.RoomListResult
+	if err := s.call(ctx, "", "room_list", apron.RoomListParams{}, &rooms); err != nil {
+		return fmt.Errorf("chat: listing the rooms: %s", errClass(err))
+	}
+	var matches []apron.RoomView
+	for _, r := range slices.Concat(rooms.Joined, rooms.NotJoined) {
+		if r.RoomID == s.options.Room || !r.IsThread() && strings.EqualFold(r.Title, s.options.Room) {
+			matches = append(matches, r)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return fmt.Errorf("chat: the server shows the bot no room with the id or title %q", s.options.Room)
+	case 1:
+	default:
+		return fmt.Errorf("chat: %d rooms have the id or title %q; set room to a room_id", len(matches), s.options.Room)
+	}
+	s.room = matches[0].RoomID
+	if err := s.call(ctx, "", "room_join", apron.RoomJoinParams{RoomID: s.room}, nil); err != nil {
+		return fmt.Errorf("chat: joining the room: %s", errClass(err))
+	}
+	visibility := "public"
+	if matches[0].Private {
+		visibility = "private"
+	}
+	s.log.Info("ready", "room", s.room, "visibility", visibility, "bot", s.bot.UserID(), "open_threads", len(s.store.all()))
+	s.openDebug(ctx, rooms, matches[0])
+	s.resume(ctx)
+	for _, r := range rooms.Joined {
+		_, mine := s.store.get(r.RoomID)
+		if r.RoomID == s.room || r.RoomID == s.debug || mine || r.ParentRoomID == s.room && s.adopt(ctx, r.RoomID) {
+			continue
+		}
+		s.leave(ctx, r.RoomID, "not the bot's room")
+	}
+	s.adoptAll(ctx)
+	return nil
+}
+
+// Room is the room_id of the room questions are asked in.
+func (s *Service) Room() string { return s.room }
+
+// UserID is the bot's user_id.
+func (s *Service) UserID() string { return s.bot.UserID() }
+
+// Done is closed once the bot has stopped: after Close, or because the
+// server will not have it again, as Err tells.
+func (s *Service) Done() <-chan struct{} { return s.bot.Done() }
+
+// Err is why the bot stopped, as a kind of error that is safe to log.
+func (s *Service) Err() string { return errClass(s.bot.Err()) }
+
+// Close stops the bot, and waits for the answers it was writing.
+func (s *Service) Close() {
+	s.bot.Close()
+	s.cancel()
+	s.work.Wait()
+	s.cursor.close()
+}
+
+// callIDer is a connection that takes a request's id from its caller, as
+// client.Conn does.
+type callIDer interface {
+	CallID(ctx context.Context, id, method string, params any) (jsontext.Value, error)
+}
+
+// call sends a request, and decodes its result into result unless it is
+// nil. With an id, the request carries it where the connection lets a
+// caller choose: the server then carries out a request sent twice once
+// (§1.2), so an id is made from what the request is for.
+func (s *Service) call(ctx context.Context, id, method string, params, result any) error {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	conn, err := s.bot.Conn()
+	if err != nil {
+		return err
+	}
+	var raw jsontext.Value
+	if c, ok := conn.(callIDer); ok && id != "" {
+		raw, err = c.CallID(ctx, id, method, params)
+	} else {
+		raw, err = conn.Call(ctx, method, params)
+	}
+	if err != nil || result == nil {
+		return err
+	}
+	return json.Unmarshal(raw, result)
+}
+
+// roomSet are the params of room_set as a client sends them (§4.2.4).
+type roomSet struct {
+	RoomID       string `json:"room_id,omitempty"`
+	ParentRoomID string `json:"parent_room_id,omitempty"`
+	Private      bool   `json:"private,omitempty"`
+	Title        string `json:"title,omitempty"`
+	Description  string `json:"description,omitempty"`
+}
+
+// allowed reports whether m is a new message the bot may act on: from
+// someone on the allowlist, who is not a bot or a system identity.
+func (s *Service) allowed(ctx context.Context, m apron.Message) bool {
+	from := m.From
+	return m.IsNew() && !m.Body.IsZero() &&
+		!strings.HasPrefix(from.UserID, "~") &&
+		from.UserID != s.bot.UserID() &&
+		slices.Contains(s.options.Allow, from.UserID) &&
+		!slices.Contains(from.Roles, "bot") &&
+		!s.isBot(ctx, from.UserID)
+}
+
+// isBot reports whether the user holds the role bot now, or cannot be
+// shown to be a person. A message's from is the user as recorded, which a
+// server may record without roles, as aprond does, so the bot asks for the
+// user as it is, among the members of the room, the one place a client
+// learns of others' roles (§4.2.1). Someone who posts in the room without
+// having joined it is not listed, and is not answered.
+func (s *Service) isBot(ctx context.Context, userID string) bool {
+	s.botsMu.Lock()
+	known, ok := s.bots[userID]
+	s.botsMu.Unlock()
+	if ok && time.Since(known.at) < botCheckFor {
+		return known.bot
+	}
+	var rooms apron.RoomListResult
+	if err := s.call(ctx, "", "room_list", apron.RoomListParams{RoomID: s.room, Members: true, UserID: userID}, &rooms); err != nil {
+		s.log.Warn("looking up a user's roles; not answering", "user", userID, "error", errClass(err))
+		return true
+	}
+	found, isBot := false, false
+	for _, u := range rooms.Users {
+		if u.UserID == userID {
+			found, isBot = true, slices.Contains(u.Roles, "bot")
+		}
+	}
+	if !found {
+		s.log.Info("not answering someone who has not joined the room", "user", userID)
+		return true
+	}
+	s.botsMu.Lock()
+	s.bots[userID] = botCheck{bot: isBot, at: time.Now()}
+	s.botsMu.Unlock()
+	return isBot
+}
+
+// onMessage gets each message that is not the bot's own. It makes only
+// the requests the server answers at once; the answer is written in the
+// room's queue.
+func (s *Service) onMessage(ctx context.Context, b *bot.Bot, m apron.Message) {
+	select {
+	case <-s.ready:
+	case <-ctx.Done():
+		return
+	}
+	if !s.allowed(ctx, m) {
+		return
+	}
+	switch session, mine := s.store.get(m.RoomID); {
+	case m.RoomID == s.room:
+		if int64(m.MessageID) <= s.store.askAnswered() || s.tooOld(m) {
+			return
+		}
+		if b.Live(m) {
+			// The moment for a reaction has passed for one read on catching up.
+			if err := s.call(ctx, "react-"+m.MessageID.String(), "reactions", &apron.ReactionsParams{MessageID: m.MessageID, Emojis: []string{"👀"}}, nil); err != nil {
+				s.log.Warn("reacting", "message", m.MessageID.String(), "error", errClass(err))
+			}
+		}
+		if debugRequest(m.Body.Text) {
+			s.enqueue(s.room, func() { s.showDebug(s.ctx, s.room, m) })
+			return
+		}
+		s.enqueue(s.room, func() { s.answer(s.ctx, s.room, m) })
+	case mine:
+		if int64(m.MessageID) <= session.Answered || s.tooOld(m) {
+			return
+		}
+		if debugRequest(m.Body.Text) {
+			s.enqueue(m.RoomID, func() { s.showDebug(s.ctx, m.RoomID, m) })
+			return
+		}
+		s.enqueue(m.RoomID, func() { s.answer(s.ctx, m.RoomID, m) })
+	}
+}
+
+// tooOld reports whether m is older than the bot answers, as one it reads
+// after a long time away is.
+func (s *Service) tooOld(m apron.Message) bool {
+	age := time.Since(m.Created())
+	if age <= s.options.MaxQuestionAge {
+		return false
+	}
+	s.log.Info("skipping a message that is too old", "message", m.MessageID.String(), "age", age.Round(time.Second).String())
+	return true
+}
+
+// queue is the work of one room, done in the order it came.
+type queue struct {
+	jobs    []func()
+	running bool
+}
+
+// enqueue adds work to a room's queue, so that one answer is written at a
+// time in a room, in the order the messages came.
+func (s *Service) enqueue(roomID string, job func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	q := s.queues[roomID]
+	if q == nil {
+		q = &queue{}
+		s.queues[roomID] = q
+	}
+	q.jobs = append(q.jobs, job)
+	if q.running {
+		return
+	}
+	q.running = true
+	s.work.Go(func() {
+		for {
+			s.mu.Lock()
+			if len(q.jobs) == 0 {
+				q.running = false
+				delete(s.queues, roomID)
+				s.mu.Unlock()
+				return
+			}
+			job := q.jobs[0]
+			q.jobs = q.jobs[1:]
+			s.mu.Unlock()
+			job()
+		}
+	})
+}
+
+// answer answers m in its room, the ask room or a thread, once: a message
+// answered already, or one of a session that has ended, gets nothing.
+func (s *Service) answer(ctx context.Context, roomID string, m apron.Message) {
+	session, mine := s.store.get(roomID)
+	switch {
+	case ctx.Err() != nil:
+		return
+	case roomID == s.room && int64(m.MessageID) <= s.store.askAnswered():
+		return
+	case roomID != s.room && (!mine || int64(m.MessageID) <= session.Answered):
+		return
+	}
+	log := s.log.With("room", roomID, "message", m.MessageID.String(), "asker", m.From.UserID)
+	if err := s.bot.Typing(ctx, roomID, 30*time.Second); err != nil {
+		log.Debug("showing typing", "error", errClass(err))
+	}
+	if roomID != s.room && session.Root == 0 && session.Answered == 0 {
+		// A thread's first post replies to what the thread continues.
+		session.Root = int64(m.ReplyTo.MessageID)
+	}
+	started := time.Now()
+	result, failed := s.options.Answerer.Answer(ctx, answer.Request{
+		Room: roomID, Asker: m.From.UserID, Text: m.Body.Text, Prior: s.prior(ctx, roomID, session, m),
+	})
+	took := time.Since(started)
+	if failed != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		log.Error("answering", "error", failed.Error())
+		result.Text = "_I could not answer that: something went wrong on my side._"
+	}
+	// The answer replies to the message it answers, which tells the asker.
+	var posted apron.MessageResult
+	post := apron.MessageParams{RoomID: roomID, ReplyTo: m.Ref(), Body: apron.Body{Text: result.Text, Format: apron.Markdown}}
+	if err := s.call(ctx, "answer-"+m.MessageID.String(), "message", post, &posted); err != nil {
+		log.Error("posting the answer", "error", errClass(err))
+		return
+	}
+	s.answered(roomID, session, m)
+	log.Info("answered", "thread", roomID != s.room, "seconds", fmt.Sprintf("%.1f", took.Seconds()))
+	if s.options.Traces != nil {
+		record := trace.Record{Question: m.Body.Text}
+		if result.Trace != nil {
+			record = *result.Trace
+		}
+		record.ID, record.Time, record.Room, record.Thread, record.Asker = m.MessageID.String(), started, roomID, roomID != s.room, m.From.UserID
+		record.Answer, record.AnswerID, record.Seconds = result.Text, posted.MessageID.String(), took.Seconds()
+		if failed != nil && record.Error == "" {
+			record.Error = failed.Error()
+		}
+		result.Trace = &record
+		if err := s.options.Traces.Save(record); err != nil {
+			log.Error("saving the trace", "error", err.Error())
+			result.Trace = nil
+		}
+	}
+	s.report(ctx, roomID, m, posted.MessageID, result, took, failed)
+}
+
+// answered saves that m, of the ask room or of a session's thread, has
+// its answer.
+func (s *Service) answered(roomID string, session Session, m apron.Message) {
+	var err error
+	if roomID == s.room {
+		err = s.store.setAskAnswered(int64(m.MessageID))
+	} else {
+		session.Answered = int64(m.MessageID)
+		session.LastActive = time.Now()
+		err = s.store.put(session)
+	}
+	if err != nil {
+		s.log.Error("saving what was answered", "message", m.MessageID.String(), "error", err.Error())
+	}
+}
+
+// prior returns the conversation before m, oldest first, for the prompt:
+// the question and answer in the ask room that a thread, or a reply,
+// continues, and then what was said in the thread. Only messages of the
+// people the bot answers, and its own answers, are part of it: what
+// anyone else wrote in a thread never reaches the model.
+func (s *Service) prior(ctx context.Context, roomID string, session Session, m apron.Message) []answer.Turn {
+	if roomID == s.room {
+		return s.exchange(ctx, m.ReplyTo.MessageID)
+	}
+	turns := s.exchange(ctx, apron.LogID(session.Root))
+	var history apron.HistoryResult
+	if err := s.call(ctx, "", "history", apron.HistoryParams{RoomID: roomID, Limit: 200}, &history); err != nil {
+		s.log.Warn("reading a thread", "thread", roomID, "error", errClass(err))
+		return turns
+	}
+	self := s.bot.UserID()
+	// A request for the debug log, and the links it got, are no part of
+	// the conversation.
+	var requests []apron.LogID
+	for _, old := range history.Messages {
+		switch {
+		case !old.IsNew() || old.MessageID >= m.MessageID || old.Body.Text == "":
+		case old.From.UserID == self:
+			if !slices.Contains(requests, old.ReplyTo.MessageID) {
+				turns = append(turns, answer.Turn{Assistant: true, Text: old.Body.Text})
+			}
+		case debugRequest(old.Body.Text):
+			requests = append(requests, old.MessageID)
+		case s.allowed(ctx, old):
+			turns = append(turns, answer.Turn{Text: old.Body.Text})
+		}
+	}
+	return turns
+}
+
+// exchange returns a question asked in the ask room and the bot's answer
+// to it, given the id of either; nothing when id names neither.
+func (s *Service) exchange(ctx context.Context, id apron.LogID) []answer.Turn {
+	first, ok := s.message(ctx, id)
+	if !ok {
+		return nil
+	}
+	if first.From.UserID != s.bot.UserID() {
+		if s.allowed(ctx, first) {
+			return []answer.Turn{{Text: first.Body.Text}}
+		}
+		return nil
+	}
+	turns := []answer.Turn{{Assistant: true, Text: first.Body.Text}}
+	if question, ok := s.message(ctx, first.ReplyTo.MessageID); ok && s.allowed(ctx, question) {
+		turns = slices.Insert(turns, 0, answer.Turn{Text: question.Body.Text})
+	}
+	return turns
+}
+
+// message returns a message of the ask room, as it was first posted.
+func (s *Service) message(ctx context.Context, id apron.LogID) (apron.Message, bool) {
+	if id == 0 {
+		return apron.Message{}, false
+	}
+	var history apron.HistoryResult
+	if err := s.call(ctx, "", "history", apron.HistoryParams{RoomID: s.room, After: apron.At(id), Before: apron.At(id)}, &history); err != nil {
+		return apron.Message{}, false
+	}
+	for _, m := range history.Messages {
+		if m.MessageID == id && m.IsNew() && m.Body.Text != "" {
+			return m, true
+		}
+	}
+	return apron.Message{}, false
+}
+
+// onFrame gets the frames that are not records. A room_update tells of a
+// new thread of the ask room, which the bot joins when it is a
+// conversation with someone it answers; the server frame of a new
+// connection, that some may have been made while the bot was away.
+func (s *Service) onFrame(ctx context.Context, _ *bot.Bot, f apron.Frame) {
+	head, err := f.Head()
+	if err != nil || head.Method != "room_update" && head.Method != "server" {
+		return
+	}
+	select {
+	case <-s.ready:
+	case <-ctx.Done():
+		return
+	}
+	if head.Method == "server" {
+		// A new connection: an answer the last one did not take is posted
+		// again, and threads made meanwhile are taken up.
+		s.resume(ctx)
+		s.adoptAll(ctx)
+		return
+	}
+	var update apron.RoomUpdate
+	if err := json.Unmarshal(head.Params, &update); err != nil {
+		return
+	}
+	for _, r := range update.Updated {
+		if _, mine := s.store.get(r.RoomID); r.ParentRoomID == s.room && !mine {
+			s.adopt(ctx, r.RoomID)
+		}
+	}
+}
+
+// adoptAll joins the threads of the ask room that are conversations the
+// bot is not in yet.
+func (s *Service) adoptAll(ctx context.Context) {
+	var rooms apron.RoomListResult
+	if err := s.call(ctx, "", "room_list", apron.RoomListParams{ParentRoomID: s.room}, &rooms); err != nil {
+		s.log.Warn("listing the threads", "error", errClass(err))
+		return
+	}
+	for _, r := range slices.Concat(rooms.Joined, rooms.NotJoined) {
+		if _, mine := s.store.get(r.RoomID); !mine && r.ParentRoomID == s.room {
+			s.adopt(ctx, r.RoomID)
+		}
+	}
+}
+
+// resume answers what the bot left unanswered in the ask room and in its
+// sessions' threads. A question it was answering when it stopped, or
+// whose answer the connection did not take, is behind the cursor and
+// never comes to onMessage again; one that has a reply of the bot's is
+// answered, whatever the bot saved.
+func (s *Service) resume(ctx context.Context) {
+	self := s.bot.UserID()
+	places := map[string]int64{s.room: s.store.askAnswered()}
+	for _, session := range s.store.all() {
+		places[session.Thread] = session.Answered
+	}
+	for roomID, after := range places {
+		var history apron.HistoryResult
+		if err := s.call(ctx, "", "history", apron.HistoryParams{RoomID: roomID, Limit: 100}, &history); err != nil {
+			s.log.Warn("looking for what was left unanswered", "room", roomID, "error", errClass(err))
+			continue
+		}
+		replied := map[apron.LogID]bool{}
+		for _, m := range history.Messages {
+			if m.From.UserID == self {
+				replied[m.ReplyTo.MessageID] = true
+			}
+		}
+		slices.SortFunc(history.Messages, func(a, b apron.Message) int { return cmp.Compare(a.MessageID, b.MessageID) })
+		for _, m := range history.Messages {
+			if int64(m.MessageID) <= after || replied[m.MessageID] || debugRequest(m.Body.Text) || !s.allowed(ctx, m) || s.tooOld(m) {
+				continue
+			}
+			s.log.Info("answering what was left unanswered", "room", roomID, "message", m.MessageID.String())
+			s.enqueue(roomID, func() { s.answer(s.ctx, roomID, m) })
+		}
+	}
+}
+
+// adopt makes a thread of the ask room a session, when someone the bot
+// answers is in it: the bot joins it, and answers what was asked there
+// before it came. It reports whether the thread is a session now.
+func (s *Service) adopt(ctx context.Context, thread string) bool {
+	if s.store.ended(thread) {
+		// Its session ended. The title says so, where the server let the
+		// bot change it.
+		return false
+	}
+	var rooms apron.RoomListResult
+	if err := s.call(ctx, "", "room_list", apron.RoomListParams{RoomID: thread, Members: true}, &rooms); err != nil {
+		s.log.Warn("looking at a thread", "thread", thread, "error", errClass(err))
+		return false
+	}
+	joined := slices.ContainsFunc(rooms.Joined, func(r apron.RoomView) bool { return r.RoomID == thread })
+	asker := ""
+	for _, r := range slices.Concat(rooms.Joined, rooms.NotJoined) {
+		if r.RoomID != thread || r.ParentRoomID != s.room || strings.HasPrefix(r.Title, closedPrefix) {
+			continue
+		}
+		for _, member := range r.Members {
+			if asker == "" && slices.Contains(s.options.Allow, member.UserID) && !slices.Contains(member.Roles, "bot") {
+				asker = member.UserID
+			}
+		}
+	}
+	if asker == "" {
+		return false
+	}
+	if !joined {
+		if err := s.call(ctx, "", "room_join", apron.RoomJoinParams{RoomID: thread}, nil); err != nil {
+			s.log.Warn("joining a thread", "thread", thread, "error", errClass(err))
+			return false
+		}
+	}
+	session := Session{Thread: thread, Asker: asker, LastActive: time.Now()}
+	// What was posted before the bot joined never comes to onMessage.
+	var history apron.HistoryResult
+	if err := s.call(ctx, "", "history", apron.HistoryParams{RoomID: thread, Limit: 100}, &history); err != nil {
+		s.log.Warn("reading a thread", "thread", thread, "error", errClass(err))
+	}
+	self := s.bot.UserID()
+	var waiting []apron.Message
+	for _, m := range history.Messages {
+		switch {
+		case !m.IsNew():
+		case m.From.UserID == self:
+			// What the bot answered in an earlier stay is answered.
+			session.Answered = max(session.Answered, int64(m.ReplyTo.MessageID))
+		case s.allowed(ctx, m):
+			if session.Root == 0 && len(waiting) == 0 {
+				session.Root = int64(m.ReplyTo.MessageID)
+			}
+			waiting = append(waiting, m)
+		}
+	}
+	if err := s.store.put(session); err != nil {
+		s.log.Error("saving the session", "thread", thread, "error", err.Error())
+		return false
+	}
+	s.log.Info("joined a thread", "thread", thread, "asker", asker)
+	for _, m := range waiting {
+		if int64(m.MessageID) > session.Answered && !s.tooOld(m) {
+			s.enqueue(thread, func() { s.answer(s.ctx, thread, m) })
+		}
+	}
+	return true
+}
+
+// onEvent gets the records that are not messages. A membership tells that
+// the asker left a thread, which ends its session, or that the bot was
+// put in a room: a thread of the ask room it takes up, and any other room
+// it leaves.
+func (s *Service) onEvent(ctx context.Context, _ *bot.Bot, ev feed.Event) {
+	select {
+	case <-s.ready:
+	case <-ctx.Done():
+		return
+	}
+	if ev.Reactions != nil {
+		s.feedback(ctx, *ev.Reactions)
+	}
+	membership := ev.Membership
+	if membership == nil {
+		return
+	}
+	self := s.bot.UserID()
+	session, mine := s.store.get(membership.RoomID)
+	for _, member := range membership.Members {
+		switch id := member.User.UserID; {
+		case mine && id == session.Asker && !member.Joined:
+			s.enqueue(session.Thread, func() { s.end(s.ctx, session, "the asker left") })
+			return
+		case mine && id == self && !member.Joined:
+			// The bot was taken out of its thread.
+			s.forget(session.Thread)
+			return
+		case !mine && id == self && member.Joined && membership.RoomID != s.room && membership.RoomID != s.debug && ev.Live:
+			if !s.adopt(ctx, membership.RoomID) {
+				s.leave(ctx, membership.RoomID, "not a conversation of the bot's")
+			}
+		}
+	}
+}
+
+// end ends a session, whose asker left or which was idle too long: the
+// thread is marked closed, the bot leaves it, and the session is
+// forgotten.
+func (s *Service) end(ctx context.Context, session Session, why string) {
+	if _, ok := s.store.get(session.Thread); !ok {
+		return
+	}
+	log := s.log.With("thread", session.Thread, "asker", session.Asker)
+	var rooms apron.RoomListResult
+	if err := s.call(ctx, "", "room_list", apron.RoomListParams{RoomID: session.Thread}, &rooms); err == nil {
+		for _, r := range slices.Concat(rooms.Joined, rooms.NotJoined) {
+			if r.RoomID != session.Thread || strings.HasPrefix(r.Title, closedPrefix) {
+				continue
+			}
+			if err := s.call(ctx, "", "room_set", roomSet{RoomID: r.RoomID, Title: closedPrefix + r.Title}, nil); err != nil {
+				log.Warn("marking the thread closed", "error", errClass(err))
+			}
+		}
+	}
+	s.leave(ctx, session.Thread, why)
+	if err := s.store.end(session.Thread); err != nil {
+		log.Error("forgetting the session", "error", err.Error())
+	}
+	log.Info("session ended", "why", why)
+}
+
+// forget drops the session of a thread without touching the thread.
+func (s *Service) forget(thread string) {
+	if err := s.store.remove(thread); err != nil {
+		s.log.Error("forgetting the session", "thread", thread, "error", err.Error())
+	}
+}
+
+// leave leaves a room.
+func (s *Service) leave(ctx context.Context, roomID, why string) {
+	if err := s.call(ctx, "", "room_leave", apron.RoomLeaveParams{RoomID: roomID}, nil); err != nil {
+		s.log.Warn("leaving a room", "room", roomID, "why", why, "error", errClass(err))
+		return
+	}
+	s.log.Info("left a room", "room", roomID, "why", why)
+}

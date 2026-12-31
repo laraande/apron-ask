@@ -1,0 +1,9 @@
+# Real configuration, tokens and state never belong in the repo.
+*.toml
+!config.example.toml
+!eval/*.toml
+!deploy/*.toml
+*.token
+.env
+/apron-ask
+/state/

@@ -1,0 +1,8 @@
+# Only what the build copies is sent to it.
+*
+!go.mod
+!go.sum
+!cmd
+!internal
+!deploy/container.toml
+!deploy/sources.env

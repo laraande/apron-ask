@@ -1,0 +1,78 @@
+# Copy to ~/.config/apron-ask/config.toml and edit. Three things are not
+# set here, and come from the environment:
+#
+#   APRON_URL         the server's WebSocket address, such as ws://127.0.0.1:8080/ws
+#   APRON_TOKEN       the bot account's token, or
+#   APRON_TOKEN_FILE  a file that holds it, readable only by you (mode 0600)
+#   ANTHROPIC_API_KEY the model's API key, or sign in once with `ant auth login`
+
+# The room questions are asked in: its room_id, or its title.
+room = "ask"
+
+# The user_ids the bot answers. Nobody else gets an answer.
+allow = ["lars"]
+
+# The room the bot posts what each answer took to: time, requests, tokens,
+# cost, and what it looked up. The bot makes it when there is none, as
+# visible as the room above. Someone who writes "debug" or "logs" (as a
+# reply to an answer, or in a thread) gets a link to it. Default: the
+# room's name with -debug; "" for none.
+# debug_room = "ask-debug"
+
+# How many days the bot keeps a trace of each answer: the question, every
+# request to the model with what it looked up and what came back, and the
+# answer. They are files in the state folder that only you can read, and
+# `apron-ask trace <id>` prints one. 0 keeps none.
+# trace_days = 14
+
+# Where the bot keeps its place, its open threads and the day's spend.
+# Default: ~/.local/state/apron-ask
+# state_dir = ""
+
+# A question older than this when the bot catches up is skipped.
+max_question_age = "1h"
+
+# A thread with no answer for this long is closed, as when you leave it: the
+# bot marks its title "(closed)" and leaves. Ask again in the room. "0" is
+# never.
+# session_idle = "24h"
+
+# The model, and the most it may cost: per question, and per day, in US
+# dollars. The prices of claude-haiku-5-5 are built in; for another model
+# set [price], in dollars per million tokens.
+model = "claude-haiku-5-5"
+effort = "low"
+max_question_usd = 0.05
+max_day_usd = 1.00
+# max_calls = 6              # requests to the model per question
+# questions_per_minute = 10
+# link_hosts = []            # hosts an answer may link to; others are posted as code
+
+# [price]
+# input = 0.10
+# output = 0.50
+# cache_write = 0.125
+# cache_read = 0.01
+# long_above = 100000        # prompts over this size cost long_factor times as much
+# long_factor = 5
+
+# APRON_ASK_ROOM and APRON_ASK_ALLOW (user_ids with commas between) in the
+# environment take the place of room and allow, for a container that is
+# told where it runs.
+
+# The folders the bot may read, and nothing else. In each, only files whose
+# names match the patterns (default *.md and *.go), outside hidden folders.
+# Files named by tests are left out of searches and lists unless the
+# question is about tests, so that they do not crowd out the code.
+# Pinned files go whole into every prompt; the rest is looked up. With no
+# [[source]], the bot has no model and its answers are canned.
+[[source]]
+name = "docs"
+path = "~/src/project/docs"
+patterns = ["*.md"]
+pin = ["KEYS.md"]
+
+# [[source]]
+# name = "code"
+# path = "~/src/project/internal"
+# tests = ["*_test.go"]

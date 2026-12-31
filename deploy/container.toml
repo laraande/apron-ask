@@ -1,0 +1,37 @@
+# The configuration inside the container image (see the Dockerfile). It
+# names no server, no room and no person: where the container runs gives
+#
+#   APRON_URL, APRON_TOKEN     the server and the bot's token
+#   ANTHROPIC_API_KEY          the key for the model's API
+#   APRON_ASK_ROOM             the room questions are asked in
+#   APRON_ASK_ALLOW            the user_ids it answers, with commas between
+#
+# The state folder is the one path the bot writes to: mount a volume there.
+
+state_dir = "/var/lib/apron-ask"
+
+model = "claude-haiku-5-5"
+effort = "low"
+max_question_usd = 0.05
+max_day_usd = 1.00
+
+[[source]]
+name = "tui-docs"
+path = "/srv/sources/apron-tui/docs"
+patterns = ["*.md"]
+pin = ["COMMANDS.md", "KEYS.md", "CONFIGURATION.md"]
+
+[[source]]
+name = "tui-code"
+path = "/srv/sources/apron-tui/internal"
+tests = ["*_test.go"]
+
+[[source]]
+name = "protocol"
+path = "/srv/sources/apron-tui/protocol"
+patterns = ["*.md"]
+
+[[source]]
+name = "server"
+path = "/srv/sources/apron-server-go"
+tests = ["*_test.go"]
