@@ -94,6 +94,9 @@ type Service struct {
 	// bots remembers, for a while, whether a user is a bot.
 	botsMu sync.Mutex
 	bots   map[string]botCheck
+
+	// seen is what the rooms showed of the bot's answers as it caught up.
+	seen answers
 }
 
 // botCheck is whether a user was a bot when the bot last asked.
@@ -211,6 +214,7 @@ func (s *Service) expire() {
 // that is not one of its threads, and takes up the threads started while
 // it was away.
 func (s *Service) enter(ctx context.Context) error {
+	s.seen.forget()
 	var rooms apron.RoomListResult
 	if err := s.call(ctx, "", "room_list", apron.RoomListParams{}, &rooms); err != nil {
 		return fmt.Errorf("chat: listing the rooms: %s", errClass(err))
@@ -372,6 +376,9 @@ func (s *Service) onMessage(ctx context.Context, b *bot.Bot, m apron.Message) {
 		if int64(m.MessageID) <= s.store.askAnswered() || s.tooOld(m) {
 			return
 		}
+		if !b.Live(m) && s.answeredBefore(ctx, m) {
+			return
+		}
 		if b.Live(m) {
 			// The moment for a reaction has passed for one read on catching up.
 			if err := s.call(ctx, "react-"+m.MessageID.String(), "reactions", &apron.ReactionsParams{MessageID: m.MessageID, Emojis: []string{"👀"}}, nil); err != nil {
@@ -385,6 +392,9 @@ func (s *Service) onMessage(ctx context.Context, b *bot.Bot, m apron.Message) {
 		s.enqueue(s.room, func() { s.answer(s.ctx, s.room, m) })
 	case mine:
 		if int64(m.MessageID) <= session.Answered || s.tooOld(m) {
+			return
+		}
+		if !b.Live(m) && s.answeredBefore(ctx, m) {
 			return
 		}
 		if debugRequest(m.Body.Text) {
