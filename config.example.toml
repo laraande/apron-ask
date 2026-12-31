@@ -50,7 +50,7 @@ model = "claude-haiku-5-5"
 effort = "low"
 max_question_usd = 0.05
 max_day_usd = 1.00
-# max_calls = 6              # requests to the model per question
+# max_calls = 10             # requests to the model per question
 # questions_per_minute = 10
 # link_hosts = []            # hosts an answer may link to; others are posted as code
 

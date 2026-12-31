@@ -97,7 +97,12 @@ func TestPruneRemovesOldTracesAndPrompts(t *testing.T) {
 
 func TestFormat(t *testing.T) {
 	var short, full strings.Builder
-	r := sample("7", time.Date(2026, 12, 30, 18, 15, 9, 0, time.UTC))
+	// A trace saved in one zone, as a container saves in UTC, is read in
+	// its reader's.
+	zone := time.Local
+	time.Local = time.FixedZone("reader", -8*60*60)
+	t.Cleanup(func() { time.Local = zone })
+	r := sample("7", time.Date(2026, 12, 31, 2, 15, 9, 0, time.UTC))
 	r.Feedback = []Feedback{{User: "lars", Emojis: []string{"👎"}}}
 	Format(&short, r, false)
 	Format(&full, r, true)

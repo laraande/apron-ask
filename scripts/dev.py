@@ -244,6 +244,36 @@ def status(_):
     print(listed(engine(), "--format", "{{.Names}}: {{.Status}}, {{.Image}}") or f"{NAME} is not running")
 
 
+def zone():
+    """This machine's time zone by name, for a container to print times in; None when it can't be told."""
+    if os.environ.get("TZ"):
+        return os.environ["TZ"]
+    try:
+        link = os.readlink("/etc/localtime")
+    except OSError:
+        return None
+    _, found, name = link.partition("zoneinfo/")
+    return name if found else None
+
+
+def ctrace(arguments):
+    """Lists the container's answers, or prints one: its traces are in the volume."""
+    tool = engine()
+    # The engine makes a volume that is named and not there, which would
+    # leave an empty one behind and say that there are no traces.
+    if subprocess.run([tool, "volume", "inspect", VOLUME], capture_output=True).returncode != 0:
+        stop(f"there is no volume {VOLUME}: the container has not run here, or APRON_ASK_VOLUME names another")
+    # The image the container runs has the command; with none running, the
+    # image of this tree. It runs once, beside the bot or without it, and
+    # with the volume mounted so that it can write nothing there.
+    name_of_image = listed(tool, "--format", "{{.Image}}") or build(tool)
+    args = [tool, "run", "--rm", "--read-only", "-v", f"{VOLUME}:{STATE_IN_CONTAINER}:ro"]
+    if zone():
+        args += ["-e", f"TZ={zone()}"]
+    args += ["-e", f"APRON_ASK_ROOM={ROOM}", "-e", f"APRON_ASK_ALLOW={ALLOW}", name_of_image, "trace", *arguments]
+    become(args)
+
+
 COMMANDS = {
     "check": check,
     "server": server,
@@ -255,6 +285,7 @@ COMMANDS = {
     "restart": restart,
     "logs": logs,
     "status": status,
+    "ctrace": ctrace,
 }
 
 

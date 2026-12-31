@@ -8,17 +8,18 @@
 
 DEV := python3 -I -B scripts/dev.py
 
-# Passed to the bot's commands: `make trace ARGS="--full 1798690648237"`.
+# Passed to the bot's commands: `make trace ARGS="--full 1798690648237"`,
+# and the same for `make ctrace`.
 ARGS ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help check test vuln build server run tokens eval trace image start foreground stop restart logs status bump
+.PHONY: help check test vuln build server run tokens eval trace image start foreground stop restart logs status ctrace bump
 
 help: ## List these commands
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  make %-11s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 	@echo
 	@echo "From source, in two terminals:  make server   then   make run"
-	@echo "As a container:                 make start, make logs, make stop"
+	@echo "As a container:                 make start, make logs, make ctrace, make stop"
 
 # The code.
 
@@ -73,6 +74,9 @@ logs: ## Follow the container's log (Ctrl-C leaves it running)
 
 status: ## Say whether the container runs, and from which image
 	@$(DEV) status
+
+ctrace: ## List the container's answers, or print one (ARGS)
+	@$(DEV) ctrace $(ARGS)
 
 bump: ## Move deploy/sources.env to the newest docs and code
 	@deploy/bump.sh
