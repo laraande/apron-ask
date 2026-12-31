@@ -143,6 +143,12 @@ folders only you can read:
 Deleting the folder is safe while the bot is stopped: it starts over, and
 skips questions over an hour old.
 
+The bot run from source and the container each keep their own state. Going
+from one to the other is safe: before it answers anything it reads on
+catching up, the bot looks in the room, and leaves what has an answer of its
+own already. Running both at once is not: two bots on one account both
+answer.
+
 ## Limits and cost
 
 The defaults, all in the configuration file:

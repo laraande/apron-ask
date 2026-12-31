@@ -971,3 +971,62 @@ func TestIdleThreadIsClosed(t *testing.T) {
 		}
 	}
 }
+
+// forgetful is a connection whose requests carry no id of their own, so
+// that the server takes a repeated one as new: as a server does that was
+// started again since, or that has since dropped the ids it remembered.
+type forgetful struct{ apron.Conn }
+
+func TestAnotherRunsAnswersAreNotGivenAgain(t *testing.T) {
+	w := newWorld(t)
+	// Without this the server itself drops the second answer, by the id the
+	// bot gives each one, and the test would pass whatever the bot did.
+	w.wrap = func(c apron.Conn) apron.Conn { return forgetful{c} }
+	ask := func(room, text string, options ...aprond.PostOption) apron.LogID {
+		t.Helper()
+		id, err := w.lars.Post(room, text, options...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.lars.Message(fromBot(id))
+		return id
+	}
+	// One run of the bot, with its state folder: from source, say.
+	source := w.dir
+	first := w.start()
+	before := ask(w.room, "How do threads work?")
+	thread := w.startThread(w.lars, "Threads")
+	inThread := ask(thread, "Can I leave one?")
+	first.Close()
+
+	// Another, with a state folder of its own, as a container has. It
+	// answers what is asked now, in the room and in the thread, and nothing
+	// that the first run answered.
+	w.dir = t.TempDir()
+	second := w.start()
+	meanwhile := ask(w.room, "And rooms?")
+	meanwhileThread := ask(thread, "And rejoin?")
+	second.Close()
+
+	// The first again. Its state knows nothing of what the second answered,
+	// and it reads those questions as it catches up.
+	w.dir = source
+	w.start()
+	// By the time a new question has its answer, in each place, what came
+	// before it there was dealt with.
+	ask(w.room, "One more?")
+	ask(thread, "And one here?")
+	for name, c := range map[string]struct {
+		room string
+		id   apron.LogID
+	}{
+		"the first run's, in the room":    {w.room, before},
+		"the first run's, in the thread":  {thread, inThread},
+		"the second run's, in the room":   {w.room, meanwhile},
+		"the second run's, in the thread": {thread, meanwhileThread},
+	} {
+		if n := w.answersTo(c.room, c.id); n != 1 {
+			t.Errorf("answers to %s = %d, want 1", name, n)
+		}
+	}
+}
