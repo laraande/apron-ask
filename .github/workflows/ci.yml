@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly, Monday 10:17 UTC: a fresh govulncheck, and a build of the image
+    # from what the repository pins. GitHub turns scheduled runs off after 60
+    # days without activity in a public repository; re-enable the workflow in
+    # the Actions tab then.
+    - cron: "17 10 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer run cancels an older one of the same event on the same ref, except
+# a push run on main, which finishes.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+# Every job has a timeout-minutes, well above its usual time: one whose
+# runner hangs would otherwise hold up its pull request for GitHub's 6 hours.
+# No job is given a secret: the tests ask no model and reach no server but
+# the one they start themselves.
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
+          if [ -n "$unformatted" ]; then echo "Not gofmt'ed:"; echo "$unformatted"; exit 1; fi
+      - run: go vet ./...
+      - run: go test -race -timeout=10m ./...
+
+  vulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+  # The image builds from what the repository pins, and the bot in it starts
+  # as it is meant to run: not as root, on a read-only root filesystem.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: build
+        run: docker build -t apron-ask:ci .
+      - name: the bot runs in it, read-only and not as root
+        run: |
+          test "$(docker image inspect apron-ask:ci --format '{{.Config.User}}')" = nonroot
+          out=$(docker run --rm --read-only -e APRON_ASK_ROOM=ask -e APRON_ASK_ALLOW=someone apron-ask:ci trace)
+          echo "$out"
+          test "$out" = "There are no traces yet."
+      - name: it does not start without what it needs
+        run: |
+          # No key for the model's API. It gets this far only after it has
+          # opened every folder of sources, so they are in the image.
+          if out=$(docker run --rm --read-only -e APRON_ASK_ROOM=ask -e APRON_ASK_ALLOW=someone apron-ask:ci 2>&1); then
+            echo "$out"; echo "the bot started without a key"; exit 1
+          fi
+          echo "$out"
+          echo "$out" | grep -q "the model's API cannot be used"
+
+  ci-ok:
+    # The check the ruleset requires. It runs always, also when the run was
+    # cancelled, and passes only when every job passed.
+    if: always()
+    needs: [test, vulncheck, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: every job passed
+        env:
+          RESULTS: test=${{ needs.test.result }} vulncheck=${{ needs.vulncheck.result }} image=${{ needs.image.result }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do
+            if [ "${r#*=}" != success ]; then
+              echo "$r: every job must pass"
+              exit 1
+            fi
+          done
