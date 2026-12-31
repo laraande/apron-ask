@@ -971,3 +971,152 @@ func TestIdleThreadIsClosed(t *testing.T) {
 		}
 	}
 }
+
+// about is an answerer whose answers begin with the question, so that
+// each has a first line of its own, and that keeps the requests it gets.
+type about struct{ recorder }
+
+func (a *about) Answer(ctx context.Context, request answer.Request) (answer.Result, error) {
+	a.mu.Lock()
+	a.requests = append(a.requests, request)
+	a.mu.Unlock()
+	return answer.Result{Text: "**About** `" + request.Text + "`, in short:\n\nIt depends."}, nil
+}
+
+// said is a request's earlier turns, one line each.
+func said(request answer.Request) []string {
+	var turns []string
+	for _, turn := range request.Prior {
+		who := "user"
+		if turn.Assistant {
+			who = "bot"
+		}
+		first, _, _ := strings.Cut(turn.Text, "\n")
+		turns = append(turns, who+": "+first)
+	}
+	return turns
+}
+
+func TestRepliesInTheRoomContinueTheWholeConversation(t *testing.T) {
+	w := newWorld(t)
+	seen := &about{}
+	w.answerer = seen
+	w.start()
+
+	ask := func(text string, to apron.LogID) apron.Message {
+		t.Helper()
+		var options []aprond.PostOption
+		if to != 0 {
+			options = append(options, aprond.ReplyTo(to))
+		}
+		id, err := w.lars.Post(w.room, text, options...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w.lars.Message(fromBot(id))
+	}
+	first := ask("Does it support guests?", 0)
+	// Something else is asked in between: it is no part of the chain.
+	ask("What is a room?", 0)
+	second := ask("What if a guest signs up?", first.MessageID)
+	// A request for the debug log, and the links it gets, are not either.
+	links := ask("debug", second.MessageID)
+	ask("And what does the server do?", links.MessageID)
+
+	want := []string{
+		"user: Does it support guests?", "bot: **About** `Does it support guests?`, in short:",
+		"user: What if a guest signs up?", "bot: **About** `What if a guest signs up?`, in short:",
+	}
+	if got := said(seen.last()); !slices.Equal(got, want) {
+		t.Errorf("the third question came after\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	// A reply to one's own question brings the answer it got.
+	question, err := w.lars.Post(w.room, "How long is a title?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.lars.Message(fromBot(question))
+	ask("In columns?", question)
+	want = []string{"user: How long is a title?", "bot: **About** `How long is a title?`, in short:"}
+	if got := said(seen.last()); !slices.Equal(got, want) {
+		t.Errorf("a reply to a question came after\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	// A message that replies to nothing is a new question.
+	ask("And now?", 0)
+	if got := said(seen.last()); len(got) != 0 {
+		t.Errorf("a question that replies to nothing came after %v", got)
+	}
+}
+
+func TestThreadWithNoReplyStartsFromWhatItsTitleNames(t *testing.T) {
+	w := newWorld(t)
+	seen := &about{}
+	w.answerer = seen
+	w.start()
+	post := func(room, text string) {
+		t.Helper()
+		id, err := w.lars.Post(room, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.lars.Message(fromBot(id))
+	}
+	post(w.room, "Does it support guests?")
+	post(w.room, "How do threads work, and can I leave one once I am in it?")
+	exchange := []string{
+		"user: How do threads work, and can I leave one once I am in it?",
+		"bot: **About** `How do threads work, and can I leave one once I am in it?`, in short:",
+	}
+
+	for name, c := range map[string]struct {
+		title string
+		want  []string
+	}{
+		// A client titles the thread with the message's first line, without
+		// its markdown marks and cut at a word.
+		"started on the answer":   {"About How do threads work, and can I leave one once", exchange},
+		"started on the question": {"How do threads work, and can I leave one", exchange},
+		"with more typed after":   {"How do threads work, and can I leave one  what about private ones", exchange},
+		"a title of its own":      {"Something else entirely", nil},
+		"too little in common":    {"How do I", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			thread := w.startThread(w.lars, c.title)
+			post(thread, "Tell me more.")
+			if got := said(seen.last()); !slices.Equal(got, c.want) {
+				t.Errorf("the thread's first post came after\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(c.want, "\n"))
+			}
+			// The rest of the thread follows what it started from.
+			post(thread, "And then?")
+			want := append(slices.Clone(c.want), "user: Tell me more.", "bot: **About** `Tell me more.`, in short:")
+			if got := said(seen.last()); !slices.Equal(got, want) {
+				t.Errorf("the thread's second post came after\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+		})
+	}
+
+	// A first post that does reply to something says what the thread
+	// continues, whatever its title.
+	var history apron.HistoryResult
+	if err := w.lars.Call("history", apron.HistoryParams{RoomID: w.room, Limit: 50}, &history); err != nil {
+		t.Fatal(err)
+	}
+	var guests apron.LogID
+	for _, m := range history.Messages {
+		if m.From.UserID == botID && strings.Contains(m.Body.Text, "guests") {
+			guests = m.MessageID
+		}
+	}
+	thread := w.startThread(w.lars, "How do threads work, and can I leave one")
+	id, err := w.lars.Post(thread, "Which kinds?", aprond.ReplyTo(guests))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.lars.Message(fromBot(id))
+	want := []string{"user: Does it support guests?", "bot: **About** `Does it support guests?`, in short:"}
+	if got := said(seen.last()); !slices.Equal(got, want) {
+		t.Errorf("a thread whose first post replies came after\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
