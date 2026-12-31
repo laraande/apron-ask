@@ -60,6 +60,15 @@ const (
 	prefixFor = 5 * time.Minute
 )
 
+// lastNote ends the last request the caps allow, which has no tools.
+// Without it the model, which meant to look more up, may end its turn
+// with nothing said.
+const lastNote = "[A note from apron-ask, not from the asker. This is the last request for this question, and it has no tools: you can look nothing more up. Answer now from what you have read. Where that does not cover the question, answer the part it does cover, and say what you did not get to.]"
+
+// ranOut is the answer when the caps ended the looking up and the model
+// said nothing: it is not that the sources have no answer.
+const ranOut = "_I ran out of lookups before I had an answer. Ask about one part of it, and I will try again._"
+
 // rules is the start of every prompt.
 const rules = `You are apron-ask, a bot in an Apron chat room. People ask you how the Apron projects work: the apron-tui terminal client, the Apron protocol, and the apron-server-go server. You answer from the projects' own docs and code, which you can read and nothing else.
 
@@ -68,6 +77,7 @@ How to answer:
 - Say where an answer comes from, as path:line, such as tui-docs/KEYS.md:42. One or two references are enough. Write every reference with its whole path from the folder name, also the second time you name a file: tui-code/ui/app.go:10, never app.go:10. Give a line only when you read it in this turn or it is in the pinned files or the outline.
 - When the sources do not answer the question, say so plainly, and say what you did find. Do not guess.
 - Be brief: the answer is read in a terminal chat client. Lead with the answer. Aim for under 15 lines, and never over 25. Use short markdown: plain paragraphs, a short list, code in backticks. No headings, no tables, no images, and no links to web addresses.
+- A question gets a limited number of requests. Look up what the answer needs, several things in one request where you can, and then answer. When a note from apron-ask says that a request is the last one, you have no tools left: answer from what you have read, and say what you did not get to.
 - Earlier turns of the conversation, when there are any, come before the question. Answer the last message. It usually continues them: read what it leaves out, such as "there", "that error" or "to see", against the earlier turns, and answer what the asker is after across them. When the last message is about something else, answer it alone.
 - You wrote your earlier answers after looking things up, and those lookups are not shown to you again. So that you have not read a line in this turn says nothing against an earlier reference: do not call your earlier references unread, unverified or uncertain. A note before the question says whether they still point at lines that exist. To rely on a detail of an earlier answer, read the file again. Correct an earlier answer only when what you read now contradicts it, and then say what differs.
 
@@ -94,7 +104,10 @@ type Claude struct {
 // NewClaude returns an answerer on the model behind api.
 func NewClaude(api Messenger, src *sources.Set, cfg Config, spend *Spend, log *slog.Logger) *Claude {
 	if cfg.MaxCalls <= 0 {
-		cfg.MaxCalls = 6
+		// A question about code takes more rounds of looking up than one
+		// the pinned docs answer. What a question may cost is the cap
+		// that matters; this one stops a model that goes in circles.
+		cfg.MaxCalls = 10
 	}
 	if cfg.PerMinute <= 0 {
 		cfg.PerMinute = 10
@@ -260,6 +273,7 @@ func (c *Claude) Answer(ctx context.Context, r Request) (Result, error) {
 		if last {
 			none := anthropic.NewToolChoiceNoneParam()
 			params.ToolChoice = anthropic.ToolChoiceUnionParam{OfNone: &none}
+			params.Messages = noted(messages, lastNote)
 		}
 		var raw *http.Response
 		started := c.now()
@@ -309,7 +323,10 @@ func (c *Claude) Answer(ctx context.Context, r Request) (Result, error) {
 			return Result{Text: "_I can't help with that one._", Report: report, Trace: record}, nil
 		}
 		answer := strings.TrimSpace(text.String())
+		capped := last || resp.StopReason == anthropic.StopReasonToolUse
 		switch {
+		case answer == "" && capped && len(report.Steps) > 0:
+			answer = ranOut
 		case answer == "":
 			answer = "_I could not find an answer to that in the docs and code I can read._"
 		case resp.StopReason == anthropic.StopReasonMaxTokens:
@@ -328,6 +345,18 @@ func (c *Claude) Answer(ctx context.Context, r Request) (Result, error) {
 		}
 		return Result{Text: Scrub(answer, c.cfg.LinkHosts), Report: report, Trace: record}, nil
 	}
+}
+
+// noted returns the messages with a note at the end of the last one,
+// which is the asker's or holds the results of tools. The messages
+// given are left as they are.
+func noted(messages []anthropic.MessageParam, note string) []anthropic.MessageParam {
+	out := slices.Clone(messages)
+	if user := out[len(out)-1].OfUser; user != nil {
+		blocks := append(slices.Clone(user.Content), anthropic.NewTextBlock(note))
+		out[len(out)-1] = anthropic.NewUserMessage(blocks...)
+	}
+	return out
 }
 
 // earlier is the note that goes before a question that follows answers of

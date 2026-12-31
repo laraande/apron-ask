@@ -184,7 +184,7 @@ The defaults, all in the configuration file:
 | --- | --- | --- |
 | `max_question_usd` | 0.05 | One question. |
 | `max_day_usd` | 1.00 | A day, counted across restarts. |
-| `max_calls` | 6 | Requests to the model for one question. |
+| `max_calls` | 10 | Requests to the model for one question. The last one has no tools, and the model is told so. |
 | `questions_per_minute` | 10 | Questions answered in a minute. |
 | `session_idle` | 24h | How long a thread stays open without an answer. |
 | `follow_up` | 15m | How long after an answer your next message in the room, replying to nothing, still continues the conversation. `0` is never. |

@@ -215,15 +215,54 @@ func TestCapsEndTheLookingUp(t *testing.T) {
 		if len(b.model.requests) != 3 || strings.Contains(b.model.requests[1], "tool_choice") || !strings.Contains(b.model.requests[2], `"tool_choice":{"type":"none"}`) {
 			t.Errorf("of %d requests, only the last should take the tools away", len(b.model.requests))
 		}
+		// The model is told that it is the last, after the results of
+		// what it looked up, and only then.
+		const told = "This is the last request for this question"
+		if strings.Contains(b.model.requests[1], told) || !strings.Contains(b.model.requests[2], told) {
+			t.Errorf("only the last request should say that it is the last")
+		}
+		var last struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content []struct {
+					Type string `json:"type"`
+				} `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.Unmarshal([]byte(b.model.requests[2]), &last); err != nil {
+			t.Fatal(err)
+		}
+		end := last.Messages[len(last.Messages)-1]
+		if end.Role != "user" || len(end.Content) != 2 || end.Content[0].Type != "tool_result" || end.Content[1].Type != "text" {
+			t.Errorf("the last message = %+v, want the tool's result and then the note", end)
+		}
 	})
 	t.Run("calls, and the model still asks for a tool", func(t *testing.T) {
 		b := newBench(t, Config{MaxCalls: 2}, again)
 		got, err := b.ask(t.Context(), Request{Text: "q"})
-		if err != nil || !strings.Contains(got, "could not find an answer") {
+		if err != nil || !strings.Contains(got, "ran out of lookups") {
 			t.Fatalf("answer = %q, %v", got, err)
 		}
 		if len(b.model.requests) != 2 {
 			t.Errorf("requests = %d, want 2", len(b.model.requests))
+		}
+	})
+	t.Run("calls, and the model says nothing at the last", func(t *testing.T) {
+		// As seen in use: five requests of looking up, and a last one
+		// that came back with no text. The sources had the answer.
+		b := newBench(t, Config{MaxCalls: 3}, again, again, reply("end_turn", ""))
+		got, err := b.ask(t.Context(), Request{Text: "q"})
+		if err != nil || !strings.Contains(got, "ran out of lookups") || strings.Contains(got, "could not find") {
+			t.Fatalf("answer = %q, %v", got, err)
+		}
+	})
+	t.Run("ten requests unless told otherwise", func(t *testing.T) {
+		b := newBench(t, Config{}, again)
+		if _, err := b.ask(t.Context(), Request{Text: "q"}); err != nil {
+			t.Fatal(err)
+		}
+		if len(b.model.requests) != 10 {
+			t.Errorf("requests = %d, want 10", len(b.model.requests))
 		}
 	})
 	t.Run("cost", func(t *testing.T) {
