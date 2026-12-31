@@ -34,17 +34,42 @@ the code.
 
 ## Follow up
 
-To keep talking about an answer, start a thread on it (`t` in apron-tui) and
-write there.
+There are two ways, and the first is the simpler one.
 
+### Reply to the answer
+
+Reply to the bot's answer in the room (`r` in apron-tui, then type). The bot
+follows the replies back to the first question, so the whole conversation
+goes with your follow-up: reply to the latest answer each time and it carries
+on.
+
+A message that replies to nothing is a new question, with nothing before it.
+"What does the server do?" sent that way gets "about what?".
+
+### Start a thread
+
+For a longer conversation that should not fill the room, start a thread on
+the answer, or on your question (`t` in apron-tui), and write there.
+
+- In apron-tui, `t` suggests a title from the message's first line. `Enter`
+  makes the thread and opens it, and your first post there replies to the
+  message you started from.
 - The bot joins the thread and answers every message in it from someone on
-  its allowlist. No mention is needed.
-- It reads the whole thread each time, so "and how do I change that?" works.
+  its allowlist. No mention is needed, and no reply.
+- It starts from the question and answer the thread was made on, and reads
+  the whole thread each time, so "and how do I change that?" works.
 - Only messages from people on the allowlist and its own answers go to the
   model. What anyone else writes in the thread is ignored.
 
-A new, unrelated question is better asked in the room: a long thread costs
-more per answer.
+The bot learns what a thread continues from the reply on your first post. If
+that post replies to nothing, it goes by the thread's title, which matches
+the message when you kept what `t` suggested, with or without more typed
+after it. A thread with a title of your own and no reply starts from nothing.
+
+Nothing moves into a thread: the question and answer it continues stay in the
+room. A message you move into a thread yourself is not read as part of the
+conversation, and you cannot move the bot's messages, since a server lets
+only the author move one.
 
 ## End a conversation
 
