@@ -1,0 +1,68 @@
+# Dependabot: weekly version updates, and a security update as soon as an
+# advisory is published. Its pull requests run CI like any other and are
+# merged by hand.
+#
+# A version update waits 7 days after its release (cooldown): time for a
+# hijacked release to be retracted or get an advisory. Security updates do
+# not wait.
+#
+# Actions are pinned by commit SHA with a "# vX.Y.Z" comment, and the base
+# images of the Dockerfile by version and digest: Dependabot rewrites both.
+# It does not move the apron-server-go commit in go.mod, a pseudo-version,
+# nor the commits in deploy/sources.env: deploy/bump.sh and `go get` do, by
+# hand. Every one of these is a new version of apron-ask, and so a new image.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/Los_Angeles
+    labels: [dependencies]
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      go-modules:
+        applies-to: version-updates
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/Los_Angeles
+    labels: [dependencies]
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      base-images:
+        applies-to: version-updates
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/Los_Angeles
+    labels: [dependencies]
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      actions:
+        applies-to: version-updates
+        patterns: ["*"]
