@@ -1,0 +1,239 @@
+# Setting up and running apron-ask
+
+From nothing to a bot that answers in a room. The first part runs everything
+on your own machine against a server of your own; the last part runs the
+container image.
+
+## What you need
+
+- **Go 1.27.5 or newer**, to build it.
+- **An Apron server and an account on it for the bot.** For trying it out,
+  [aprond](https://github.com/apron-chat/apron-server-go) on your own machine.
+- **A room on that server** for questions, such as `ask`. The bot does not
+  make it.
+- **Access to the Claude API**: a key from the
+  [Claude Console](https://platform.claude.com/), billed to that account.
+- **The docs and code it should answer from**, as folders on disk.
+
+## 1. Start a server
+
+In a checkout of apron-server-go:
+
+```sh
+mkdir -p ~/.config/apron-ask
+go run ./cmd/aprond --admin-token-file ~/.config/apron-ask/bot.token
+```
+
+It listens on `127.0.0.1:8080`. `--admin-token-file` makes an account named
+`admin` and writes a token that signs in as it. That account is the bot here,
+which is fine on your own machine only: it is an administrator. A real
+server gives the bot an account of its own (see
+[On someone else's server](#on-someone-elses-server)).
+
+## 2. Sign yourself up and make the room
+
+With [apron-tui](https://github.com/laraande/apron-tui):
+
+```sh
+apron-tui login --register ws://localhost:8080/ws
+```
+
+Then, in apron-tui, `/create ask`. On a new aprond the first person to sign up
+is `user_1`: that is the id for the allowlist in the next step.
+
+## 3. Write the configuration
+
+```sh
+cp config.example.toml ~/.config/apron-ask/config.toml
+chmod 600 ~/.config/apron-ask/config.toml
+```
+
+Set three things in it. `config.example.toml` describes the rest.
+
+```toml
+room = "ask"            # the room's title, or its room_id
+allow = ["user_1"]      # the user_ids it answers; nobody else
+
+[[source]]
+name = "tui-docs"                      # how answers name the folder
+path = "~/src/apron-tui/docs"
+patterns = ["*.md"]                    # default: *.md and *.go
+pin = ["KEYS.md", "COMMANDS.md"]       # sent whole with every question
+
+[[source]]
+name = "tui-code"
+path = "~/src/apron-tui/internal"
+tests = ["*_test.go"]                  # left out unless a question is about tests
+```
+
+- **A folder may not be** `/`, your home folder, or one that holds the bot's
+  state or configuration. Hidden files, links out of the folder, binaries and
+  files over 1 MB are never read.
+- **Pinned files** cost tokens on every question and save a lookup. Pin the
+  small files most questions need; leave large ones to be looked up.
+- **With no `[[source]]`** the bot asks no model and gives a canned answer.
+  That is enough to try steps 1, 2 and 5 before you have a key.
+
+## 4. Give it access to the model
+
+Set `ANTHROPIC_API_KEY` in the environment the bot starts in. Keep the key
+out of files in this repository and out of your shell history: read it from
+a password manager in the command that starts the bot, as in step 5.
+
+To see what the fixed part of every question costs before you ask anything:
+
+```sh
+ANTHROPIC_API_KEY=... go run ./cmd/apron-ask tokens
+```
+
+It prints the size of the rules, the outline and the pinned files in
+tokens, what they cost on a first read and on each later one, and how much
+room is left for looking things up. Keep it well under 100,000 tokens: a
+request above that costs five times as much per token on Claude Haiku 5.5.
+
+## 5. Run it
+
+```sh
+APRON_URL=ws://127.0.0.1:8080/ws \
+APRON_TOKEN_FILE=~/.config/apron-ask/bot.token \
+ANTHROPIC_API_KEY=... \
+go run ./cmd/apron-ask
+```
+
+It is up when the log says `ready`, with the room's id and whether the room
+is public or private. Now ask a question in `ask`: [USING.md](USING.md) says
+how the conversation goes.
+
+`Ctrl-C` stops it. Started again, it picks up its open threads and answers
+what was asked while it was down, unless that is over an hour old.
+
+### What it reads from the environment
+
+| Variable | What it is |
+| --- | --- |
+| `APRON_URL` | The server's WebSocket address. |
+| `APRON_TOKEN` or `APRON_TOKEN_FILE` | The bot account's token, or a file that holds it, readable only by you. |
+| `ANTHROPIC_API_KEY` | The key for the model's API. |
+| `APRON_ASK_ROOM`, `APRON_ASK_ALLOW` | Take the place of `room` and `allow` in the file. `APRON_ASK_ALLOW` is user_ids with commas between. |
+
+None of these is ever logged, and none belongs in the configuration file.
+
+### The commands
+
+| Command | What it does |
+| --- | --- |
+| `apron-ask` | Runs the bot. `-config <file>` names another configuration file. |
+| `apron-ask tokens` | Measures the fixed part of every prompt and what it costs. |
+| `apron-ask trace` | Lists the recent answers, newest first. |
+| `apron-ask trace <id>` | Prints what went into one answer: the question, each request, what was looked up, the answer. `--full` prints the lookups whole. |
+| `apron-ask eval [file]` | Asks the questions of `eval/apron.toml` and checks the answers. It asks the real model, so it costs a few cents. |
+
+## What it keeps
+
+Everything is in `~/.local/state/apron-ask` (`state_dir`), in files and
+folders only you can read:
+
+| File | What is in it |
+| --- | --- |
+| `cursor` | How far in the room it has read. |
+| `sessions.json` | The open threads, the closed ones, and what was last answered. |
+| `spend.json` | The day's tokens and dollars, for the daily limit. |
+| `traces/` | One file per answer for 14 days (`trace_days`): the question, the excerpts the model read, the answer. |
+
+Deleting the folder is safe while the bot is stopped: it starts over, and
+skips questions over an hour old.
+
+## Limits and cost
+
+The defaults, all in the configuration file:
+
+| Setting | Default | What it limits |
+| --- | --- | --- |
+| `max_question_usd` | 0.05 | One question. |
+| `max_day_usd` | 1.00 | A day, counted across restarts. |
+| `max_calls` | 6 | Requests to the model for one question. |
+| `questions_per_minute` | 10 | Questions answered in a minute. |
+| `session_idle` | 24h | How long a thread stays open without an answer. |
+| `max_question_age` | 1h | How old a question may be when the bot catches up. |
+
+Measured with Claude Haiku 5.5 on the Apron sources, where the fixed part of
+every prompt is about 37,000 tokens: half a cent for a first question, and
+between 0.05 and 0.4 cents for each question in the five minutes after,
+by how much the bot has to look up. Every answer logs its tokens and cost,
+and the debug room shows them.
+
+## Check that it answers well
+
+```sh
+ANTHROPIC_API_KEY=... go run ./cmd/apron-ask eval
+```
+
+`eval/apron.toml` holds questions about the Apron projects with what a right
+answer must say, must not say and must cite. Run it after changing the
+rules, the pinned files or the model. For other docs, write a file like it
+and pass its path.
+
+## Run the container image
+
+The image holds the bot and the docs and code it answers from, each at one
+commit, so it needs nothing from your disk but a place for its state.
+
+```sh
+deploy/build.sh     # prints the image's name, such as apron-ask:v0.1.0
+```
+
+```sh
+docker run --rm --read-only \
+  -v apron-ask-state:/var/lib/apron-ask \
+  -e APRON_URL -e APRON_TOKEN -e ANTHROPIC_API_KEY \
+  -e APRON_ASK_ROOM=ask -e APRON_ASK_ALLOW=user_1 \
+  apron-ask:v0.1.0
+```
+
+- `-e NAME` with no value passes the variable from your shell, so the secrets
+  are in no command line.
+- From a container, a server on the same machine is at
+  `ws://host.docker.internal:8080/ws` (Docker) or
+  `ws://host.containers.internal:8080/ws` (Podman), not `127.0.0.1`.
+- The root filesystem is read-only and the bot is not root. The volume is the
+  only place it can write.
+- Stop a bot that runs outside the container first. Two bots on one account
+  both answer.
+
+**One version of apron-ask is one image.** The docs and code in it are the
+commits in `deploy/sources.env`, and the base images are pinned by digest, so
+building a version again gives the same image. To answer from newer docs:
+
+```sh
+deploy/bump.sh      # moves deploy/sources.env to the heads of the main branches
+git commit -am "build: newer docs and code"
+git tag v0.2.0
+deploy/build.sh     # apron-ask:v0.2.0
+```
+
+The image answers about the Apron projects. For other docs, change the
+repositories in `deploy/sources.env` and the folders in
+`deploy/container.toml`.
+
+## On someone else's server
+
+Ask whoever runs it for:
+
+- **An account for the bot alone**, with the role `bot`, limited to the one
+  room and its threads, and a token for it. Ask how long the token lasts
+  (aprond's last 30 days by default) and how it is renewed.
+- **The room**, and whether the bot may start the debug room beside it. Set
+  `debug_room = ""` if not.
+- **Their agreement** that what is asked in that room goes to Anthropic's
+  API.
+- **How they would switch it off**: revoking the token does.
+
+## When it does not start
+
+| The log says | What to do |
+| --- | --- |
+| `the model's API cannot be used, so this is not starting` | The key is missing, empty or refused. A password manager's prompt that timed out leaves it empty. |
+| `the server shows the bot no room with the id or title "ask"` | Make the room, or set `room` to the right one. In a private room, invite the bot's account first. |
+| `N rooms have the id or title "ask"` | Set `room` to the room_id. |
+| `config: room is not set` | Set `room`, or `APRON_ASK_ROOM`. |
+| A sign-in that is refused | The token is wrong or has expired. On a local aprond, a restart writes a new one to the token file. |

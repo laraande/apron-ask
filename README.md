@@ -37,10 +37,18 @@ and reads whatever folders it is given.
 - The bot's token, the API key and the server's address come from the
   environment and are never logged.
 
+## Documentation
+
+- **[docs/USING.md](docs/USING.md)**: how to ask, follow up, see what an
+  answer took, and say that one is wrong.
+- **[docs/SETUP.md](docs/SETUP.md)**: how to set it up and run it, on your
+  own machine and as a container, with every setting, limit and error.
+
 ## Run it
 
-It needs Go 1.27, an Apron server with an account for the bot, and a key for
-the Claude API.
+It needs Go 1.27.5, an Apron server with an account for the bot, and a key
+for the Claude API. [docs/SETUP.md](docs/SETUP.md) goes through it step by
+step; in short:
 
 ```sh
 mkdir -p ~/.config/apron-ask
