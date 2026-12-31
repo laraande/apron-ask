@@ -32,6 +32,7 @@ It needs python3 and nothing beyond its standard library.
 
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -40,6 +41,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 HOME = Path.home()
 STATE_IN_CONTAINER = "/var/lib/apron-ask"
+# Where aprond listens unless told otherwise.
+SERVER_ADDRESS = ("127.0.0.1", 8080)
 
 
 def setting(name, default):
@@ -99,6 +102,15 @@ def server(_):
     """Runs a local aprond in this terminal. It writes the bot's token."""
     if not (SERVER_DIR / "cmd" / "aprond").is_dir():
         stop(f"{SERVER_DIR} is no checkout of apron-server-go: set APRON_SERVER_DIR")
+    # aprond writes a new token to the file before it listens. One that
+    # then finds the port taken leaves a token there that the server which
+    # holds the port does not take, and no bot can sign in.
+    try:
+        socket.create_connection(SERVER_ADDRESS, timeout=1).close()
+    except OSError:
+        pass
+    else:
+        stop("a server is listening on %s:%d already: stop it first, with Ctrl-C where it runs" % SERVER_ADDRESS)
     DEV_DIR.mkdir(parents=True, exist_ok=True)
     TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
     become(
