@@ -34,17 +34,27 @@ the code.
 
 ## Follow up
 
-There are two ways, and the first is the simpler one.
+There are three ways, and the first is the simplest.
+
+### Just ask the next thing
+
+Type your next message in the room. For 15 minutes after the bot's last
+answer to you, a message of yours that replies to nothing continues that
+conversation: "and where is that logged?" is read with what came before.
+Each answer starts the 15 minutes again.
+
+- It is your own conversation that continues. What other people asked in
+  between, and what they were answered, is no part of it.
+- A new subject needs nothing special: ask it. The bot is told that your
+  message may start something new, and answers it alone when it stands alone.
+- After 15 minutes without an answer to you, a message that replies to
+  nothing is a new question, with nothing before it.
 
 ### Reply to the answer
 
-Reply to the bot's answer in the room (`r` in apron-tui, then type). The bot
-follows the replies back to the first question, so the whole conversation
-goes with your follow-up: reply to the latest answer each time and it carries
-on.
-
-A message that replies to nothing is a new question, with nothing before it.
-"What does the server do?" sent that way gets "about what?".
+To go back to an older answer, or to be certain which one you mean, reply to
+it (`r` in apron-tui, then type). The bot follows the replies back to the
+first question, so the whole conversation goes with your follow-up.
 
 ### Start a thread
 

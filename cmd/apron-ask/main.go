@@ -148,6 +148,7 @@ func run() int {
 		StateDir:       cfg.StateDir,
 		MaxQuestionAge: cfg.MaxQuestionAge,
 		SessionIdle:    cfg.SessionIdle,
+		FollowUp:       cfg.FollowUp,
 		DebugRoom:      cfg.DebugRoom,
 		Traces:         traces,
 		Answerer:       answerer,

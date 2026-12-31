@@ -37,6 +37,12 @@ max_question_age = "1h"
 # never.
 # session_idle = "24h"
 
+# In the room, a message that replies to nothing continues what you and the
+# bot said just before, when the bot's last answer to you is no older than
+# this. After it, such a message is a new question. "0" is never: then only
+# a reply or a thread continues a conversation.
+# follow_up = "15m"
+
 # The model, and the most it may cost: per question, and per day, in US
 # dollars. The prices of claude-haiku-5-5 are built in; for another model
 # set [price], in dollars per million tokens.

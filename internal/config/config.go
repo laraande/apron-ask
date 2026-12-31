@@ -34,6 +34,10 @@ type Config struct {
 	// SessionIdle is how long a thread may be idle before its session
 	// ends; 0 is never.
 	SessionIdle time.Duration
+	// FollowUp is how long after an answer in the room a message of its
+	// asker's that replies to nothing still continues the conversation;
+	// less than 0 is never.
+	FollowUp time.Duration
 
 	// DebugRoom is the room the bot posts what each answer took to, by
 	// id or title; empty is none.
@@ -64,6 +68,7 @@ type file struct {
 	StateDir       string   `toml:"state_dir"`
 	MaxQuestionAge string   `toml:"max_question_age"`
 	SessionIdle    *string  `toml:"session_idle"`
+	FollowUp       *string  `toml:"follow_up"`
 	DebugRoom      *string  `toml:"debug_room"`
 	TraceDays      *int     `toml:"trace_days"`
 
@@ -141,6 +146,14 @@ func Load(path string, getenv func(string) string) (Config, error) {
 	if c.SessionIdle = 24 * time.Hour; f.SessionIdle != nil {
 		if c.SessionIdle, err = time.ParseDuration(*f.SessionIdle); err != nil || c.SessionIdle < 0 {
 			return Config{}, fmt.Errorf("config: session_idle %q is not a duration such as 24h, or 0 for never", *f.SessionIdle)
+		}
+	}
+	if c.FollowUp = 15 * time.Minute; f.FollowUp != nil {
+		if c.FollowUp, err = time.ParseDuration(*f.FollowUp); err != nil || c.FollowUp < 0 {
+			return Config{}, fmt.Errorf("config: follow_up %q is not a duration such as 15m, or 0 for never", *f.FollowUp)
+		}
+		if c.FollowUp == 0 {
+			c.FollowUp = -1
 		}
 	}
 	if f.MaxQuestionAge != "" {

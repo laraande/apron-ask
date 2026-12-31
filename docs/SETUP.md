@@ -187,6 +187,7 @@ The defaults, all in the configuration file:
 | `max_calls` | 6 | Requests to the model for one question. |
 | `questions_per_minute` | 10 | Questions answered in a minute. |
 | `session_idle` | 24h | How long a thread stays open without an answer. |
+| `follow_up` | 15m | How long after an answer your next message in the room, replying to nothing, still continues the conversation. `0` is never. |
 | `max_question_age` | 1h | How old a question may be when the bot catches up. |
 
 Measured with Claude Haiku 5.5 on the Apron sources, where the fixed part of
