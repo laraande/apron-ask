@@ -306,7 +306,9 @@ func Format(w io.Writer, r Record, full bool) {
 	if r.Thread {
 		where = "thread " + r.Room
 	}
-	fmt.Fprintf(w, "Trace %s · %s · %s in %s\n", r.ID, r.Time.Format("2006-01-02 15:04:05"), r.Asker, where)
+	// A trace is read where its reader is, which need not be the zone the
+	// bot saved it in: a container's clock is in UTC.
+	fmt.Fprintf(w, "Trace %s · %s · %s in %s\n", r.ID, r.Time.Local().Format("2006-01-02 15:04:05"), r.Asker, where)
 	fmt.Fprintf(w, "%s", r.Version.Model)
 	if r.Version.Effort != "" {
 		fmt.Fprintf(w, ", effort %s", r.Version.Effort)

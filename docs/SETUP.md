@@ -141,6 +141,7 @@ filled in, and they print no secret.
 | `make check` | What CI checks of the code: gofmt, `go vet`, `go test -race`. |
 | `make start` | Builds the image of this tree and starts it as a container in the background. |
 | `make logs`, `make status`, `make stop`, `make restart` | Follow, look at, stop, or rebuild and restart that container. Its state is kept in a volume. |
+| `make ctrace` | `make trace` for the container: lists its answers, or prints one with `ARGS="--full <id>"`. `make trace` shows only those of the bot run from source. |
 | `make foreground` | Runs the container in this terminal instead, to see why one does not start. |
 
 What asks the model reads the key from the environment of the command:
@@ -166,6 +167,8 @@ folders only you can read:
 | `sessions.json` | The open threads, the closed ones, and what was last answered. |
 | `spend.json` | The day's tokens and dollars, for the daily limit. |
 | `traces/` | One file per answer for 14 days (`trace_days`): the question, the excerpts the model read, the answer. |
+
+In the container the same files are in its volume, at `/var/lib/apron-ask`.
 
 Deleting the folder is safe while the bot is stopped: it starts over, and
 skips questions over an hour old.
@@ -233,6 +236,30 @@ docker run --rm --read-only \
   only place it can write.
 - Stop a bot that runs outside the container first. Two bots on one account
   both answer.
+
+### Read the container's traces
+
+The traces are in the volume, and `apron-ask trace` on your machine reads
+the folder of a bot run from source, not the volume. Run the image's own
+command once on the volume, beside the bot or while it is stopped:
+
+```sh
+docker run --rm --read-only \
+  -v apron-ask-state:/var/lib/apron-ask:ro \
+  -e APRON_ASK_ROOM=ask -e APRON_ASK_ALLOW=user_1 \
+  apron-ask:v0.1.0 trace            # or: trace --full <id>
+```
+
+- `make ctrace` does this, with the image the container runs.
+- `:ro` mounts the volume so that this command can write nothing to it. It
+  needs no token and no key, and makes no connection.
+- Times are in UTC unless you add `-e TZ=Europe/Oslo`, or your own zone;
+  `make ctrace` passes this machine's.
+- The image has no shell, so `docker exec` takes the program by its path:
+  `docker exec apron-ask /usr/local/bin/apron-ask -config /etc/apron-ask/config.toml trace`.
+- Wherever the bot runs, replying `debug` to an answer in the room gives a
+  link to its report in the debug room: time, cost, tokens, and what was
+  looked up. The trace has more: the text of what the model read.
 
 **One version of apron-ask is one image.** The docs and code in it are the
 commits in `deploy/sources.env`, and the base images are pinned by digest, so

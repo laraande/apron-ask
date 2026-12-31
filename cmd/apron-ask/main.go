@@ -241,7 +241,7 @@ func showTrace(traces *trace.Store, args []string) int {
 			if len(question) > 60 {
 				question = strings.ToValidUTF8(question[:60], "") + "…"
 			}
-			fmt.Printf("%s  %s  %-10s %d requests  $%.5f%s  %s\n", r.ID, r.Time.Format("Jan 02 15:04"), r.Asker, len(r.Calls), r.USD, flags, question)
+			fmt.Printf("%s  %s  %-10s %d requests  $%.5f%s  %s\n", r.ID, r.Time.Local().Format("Jan 02 15:04"), r.Asker, len(r.Calls), r.USD, flags, question)
 		}
 		return 0
 	}
