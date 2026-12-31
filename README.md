@@ -95,7 +95,8 @@ command.
 ## Development
 
 ```sh
-go test ./...
+make help     # every command: the server, the bot, the container, the checks
+make check    # gofmt, go vet, go test -race
 ```
 
 The tests start an Apron server in the process and script the model, so they

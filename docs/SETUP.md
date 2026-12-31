@@ -128,6 +128,33 @@ None of these is ever logged, and none belongs in the configuration file.
 | `apron-ask trace <id>` | Prints what went into one answer: the question, each request, what was looked up, the answer. `--full` prints the lookups whole. |
 | `apron-ask eval [file]` | Asks the questions of `eval/apron.toml` and checks the answers. It asks the real model, so it costs a few cents. |
 
+## The same with make
+
+`make help` lists the commands. They are the steps above with their defaults
+filled in, and they print no secret.
+
+| Command | What it does |
+| --- | --- |
+| `make server` | Runs a local aprond in this terminal (step 1). It needs a checkout of apron-server-go beside this one. |
+| `make run` | Runs the bot from source in this terminal (step 5). |
+| `make tokens`, `make eval`, `make trace` | The bot's other commands. `make trace ARGS="--full <id>"` passes arguments on. |
+| `make check` | What CI checks of the code: gofmt, `go vet`, `go test -race`. |
+| `make start` | Builds the image of this tree and starts it as a container in the background. |
+| `make logs`, `make status`, `make stop`, `make restart` | Follow, look at, stop, or rebuild and restart that container. Its state is kept in a volume. |
+| `make foreground` | Runs the container in this terminal instead, to see why one does not start. |
+
+What asks the model reads the key from the environment of the command:
+
+```sh
+ANTHROPIC_API_KEY=... make run
+ANTHROPIC_API_KEY=... make start
+```
+
+The settings are environment variables, listed at the top of
+`scripts/dev.py`, and can be given to make: `make start APRON_ASK_ROOM=help
+APRON_ASK_ALLOW=user_1,user_2`. With no `APRON_URL`, everything talks to the
+server on this machine.
+
 ## What it keeps
 
 Everything is in `~/.local/state/apron-ask` (`state_dir`), in files and
