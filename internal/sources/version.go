@@ -74,9 +74,20 @@ func Describe(commits []Commit) []string {
 // gitHead returns the commit that the repository holding dir has checked
 // out, and when it was made where the repository says.
 func gitHead(dir string) (string, time.Time) {
+	_, git := repository(dir)
+	if git == "" {
+		return "", time.Time{}
+	}
+	hash := headOf(git)
+	return hash, dateOf(git, hash)
+}
+
+// repository returns the top of the checkout that holds dir, and its git
+// directory; both "" for a dir in no repository.
+func repository(dir string) (work, git string) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
-		return "", time.Time{}
+		return "", ""
 	}
 	for {
 		git := filepath.Join(dir, ".git")
@@ -86,22 +97,35 @@ func gitHead(dir string) (string, time.Time) {
 				raw, err := os.ReadFile(git)
 				target, ok := strings.CutPrefix(strings.TrimSpace(string(raw)), "gitdir: ")
 				if err != nil || !ok {
-					return "", time.Time{}
+					return "", ""
 				}
 				if !filepath.IsAbs(target) {
 					target = filepath.Join(dir, target)
 				}
 				git = target
 			}
-			hash := headOf(git)
-			return hash, dateOf(git, hash)
+			return dir, git
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", time.Time{}
+			return "", ""
 		}
 		dir = parent
 	}
+}
+
+// gitDirs returns a git directory and, after it, the one it shares most
+// of its files with, which a worktree has.
+func gitDirs(git string) []string {
+	dirs := []string{git}
+	if common, err := os.ReadFile(filepath.Join(git, "commondir")); err == nil {
+		c := strings.TrimSpace(string(common))
+		if !filepath.IsAbs(c) {
+			c = filepath.Join(git, c)
+		}
+		dirs = append(dirs, c)
+	}
+	return dirs
 }
 
 // dateOf returns when the commit was made, as the DateFile of the git
@@ -132,14 +156,7 @@ func headOf(git string) string {
 	if !isRef {
 		return whole(head)
 	}
-	dirs := []string{git}
-	if common, err := os.ReadFile(filepath.Join(git, "commondir")); err == nil {
-		c := strings.TrimSpace(string(common))
-		if !filepath.IsAbs(c) {
-			c = filepath.Join(git, c)
-		}
-		dirs = append(dirs, c)
-	}
+	dirs := gitDirs(git)
 	for _, d := range dirs {
 		if raw, err := os.ReadFile(filepath.Join(d, filepath.FromSlash(ref))); err == nil {
 			return whole(strings.TrimSpace(string(raw)))
