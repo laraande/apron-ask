@@ -21,6 +21,7 @@ allow = ["lars"]
 # Where the room above is private, the bot makes no debug room, since
 # nobody else could enter one of its own. To have one there, make a
 # private room, add the bot to it, and give its room_id here.
+# APRON_ASK_DEBUG_ROOM in the environment takes the place of this.
 # debug_room = "ask-debug"
 
 # The name the bot goes by in the room. As it starts, it gives its account

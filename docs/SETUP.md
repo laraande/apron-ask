@@ -116,6 +116,7 @@ what was asked while it was down, unless that is over an hour old.
 | `ANTHROPIC_API_KEY` | The key for the model's API. |
 | `APRON_ASK_ROOM`, `APRON_ASK_ALLOW` | Take the place of `room` and `allow` in the file. `APRON_ASK_ALLOW` is user_ids with commas between. |
 | `APRON_ASK_BOT_NAME` | Takes the place of `bot_name` in the file: the name the bot goes by (see [The bot's name](#the-bots-name)). |
+| `APRON_ASK_DEBUG_ROOM` | Takes the place of `debug_room` in the file: the debug room, by its room_id or its title (see [A debug room beside a private room](#a-debug-room-beside-a-private-room)). |
 
 The address, the token and the key are never logged, and do not belong in
 the configuration file.
@@ -137,6 +138,33 @@ says `the bot's name is not changed` with the server's reason, or `the
 server gave the bot another name than the one asked for`, and the bot
 answers under the name its account has. With no `bot_name`, the bot leaves
 the name alone.
+
+### A debug room beside a private room
+
+Beside a public room the bot makes its debug room itself, `ask-debug` for a
+room called `ask`, and anyone on the server joins it as they join any room:
+`/join ask-debug` in apron-tui.
+
+Beside a private room it makes none, since nobody else could enter a private
+room of the bot's own. To have one there, set it up yourself:
+
+1. Make a private room, and find its room_id, which looks like
+   `private_1234567890123`. In apron-tui, `/create-private <title>` makes the room.
+   If your client does not show the room_id, add the bot to the room while
+   it runs: it leaves a room it does not know at once, and the line `left a
+   room` in its log names the room_id.
+2. Stop the bot, and add its account to the room: `/invite @<its user_id>`
+   in that room, in apron-tui. A running bot would leave again.
+3. Start the bot with the room_id as `debug_room` in the file, or as
+   `APRON_ASK_DEBUG_ROOM`, which `make start` passes on. The log says
+   `debug room` with the room_id.
+
+You made the room, so you are in it; `/invite` whoever else should read the
+reports. They name who asked, what the bot looked up and what it cost.
+
+The room's title is not enough there. Anyone who can add the bot to a room
+can give that room any title, and would then be told what the people in the
+private room asked about.
 
 ### The commands
 
@@ -185,7 +213,7 @@ two names.
 
 `APRON_ASK_NAME` names the container, not the bot: what the bot is called in
 the room is `APRON_ASK_BOT_NAME` ([The bot's name](#the-bots-name)), which
-`make start` passes on when it is set.
+`make start` passes on when it is set, as it does `APRON_ASK_DEBUG_ROOM`.
 
 ## What it keeps
 
@@ -197,7 +225,7 @@ folders only you can read:
 | `cursor` | How far in the room it has read. |
 | `sessions.json` | The open threads, the closed ones, what was last answered, and the version that last announced itself. |
 | `spend.json` | The day's tokens and dollars, for the daily limit. |
-| `traces/` | One file per answer for 14 days (`trace_days`): the question, the excerpts the model read, the answer. |
+| `traces/` | One file per answer for 14 days (`trace_days`): the question, the excerpts the model read, the answer, and how the people it answers reacted to it. |
 
 In the container the same files are in its volume, at `/var/lib/apron-ask`.
 
@@ -291,6 +319,9 @@ docker run --rm --read-only \
 - Wherever the bot runs, replying `debug` to an answer in the room gives a
   link to its report in the debug room: time, cost, tokens, and what was
   looked up. The trace has more: the text of what the model read.
+- A reaction to an answer from someone the bot answers is kept with the
+  answer's trace, with or without a debug room. The list shows the emojis
+  on the answer's line, and the trace a line `feedback:` for each person.
 
 ### What an image is
 
@@ -349,7 +380,7 @@ Ask whoever runs it for:
 | `the server shows the bot no room with the id or title "ask"` | Make the room, or set `room` to the right one. In a private room, invite the bot's account first. |
 | `N rooms have the id or title "ask"` | Set `room` to the room_id. |
 | `config: room is not set` | Set `room`, or `APRON_ASK_ROOM`. |
-| `no debug room: the ask room is private…` | Nothing is wrong: the bot answers, and `make ctrace` shows what each answer took. A private room the bot made could be entered by nobody else, so it makes none. To have one, make a private room, add the bot, and set `debug_room` to its room_id. |
+| `no debug room: the ask room is private…` | Nothing is wrong: the bot answers, and `make ctrace` shows what each answer took. A private room the bot made could be entered by nobody else, so it makes none. To have one, see [A debug room beside a private room](#a-debug-room-beside-a-private-room). |
 | It runs, and someone gets no answer | The line `ready` says how many people it answers (`allowed=`), and `not answering someone who is not on the allowlist` names, once, each person it passed over. Add their user_id to `allow`, or to `APRON_ASK_ALLOW` with commas between. |
 | `the bot's name is not changed` | The server refused `bot_name`, for the reason the line gives. The bot answers under the name its account has; choose a name the server takes, or leave `bot_name` out. |
 | A sign-in that is refused | The token is wrong or has expired. On a local aprond, a restart writes a new one to the token file. |

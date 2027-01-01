@@ -144,6 +144,18 @@ func TestRoomAndAllowFromTheEnvironment(t *testing.T) {
 	if _, err = Load(path, env(map[string]string{"APRON_ASK_BOT_NAME": "Help\nbot"})); err == nil {
 		t.Error("a name of two lines loaded")
 	}
+	// The debug room is the file's, or the environment's in its place: a
+	// container is told there the room_id of the room made for it.
+	path = write(t, "config.toml", "room = \"ask\"\nallow = [\"lars\"]\nstate_dir = \"/tmp/x\"\ndebug_room = \"ops\"\n", 0o600)
+	if c, err = Load(path, env(nil)); err != nil || c.DebugRoom != "ops" {
+		t.Errorf("debug_room from the file = %q, %v", c.DebugRoom, err)
+	}
+	if c, err = Load(path, env(map[string]string{"APRON_ASK_DEBUG_ROOM": " #private_123 "})); err != nil || c.DebugRoom != "private_123" {
+		t.Errorf("debug_room from the environment = %q, %v", c.DebugRoom, err)
+	}
+	if _, err = Load(path, env(map[string]string{"APRON_ASK_DEBUG_ROOM": "Ask"})); err == nil {
+		t.Error("the ask room loaded as its own debug room")
+	}
 	for name, vars := range map[string]map[string]string{
 		"nobody to answer": {"APRON_ASK_ROOM": "help"}, "no room": {"APRON_ASK_ALLOW": "lars"}, "a system identity": {"APRON_ASK_ROOM": "help", "APRON_ASK_ALLOW": "~server"},
 	} {
