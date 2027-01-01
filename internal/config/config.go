@@ -178,6 +178,12 @@ func Load(path string, getenv func(string) string) (Config, error) {
 	if c.DebugRoom = c.Room + "-debug"; f.DebugRoom != nil {
 		c.DebugRoom = strings.TrimPrefix(strings.TrimSpace(*f.DebugRoom), "#")
 	}
+	// A container is told its debug room where it runs, as it is its ask
+	// room: beside a private ask room that is the room_id of a room made
+	// for it, which no file in the image could name.
+	if room := strings.TrimSpace(getenv("APRON_ASK_DEBUG_ROOM")); room != "" {
+		c.DebugRoom = strings.TrimPrefix(room, "#")
+	}
 	if c.DebugRoom != "" && strings.EqualFold(c.DebugRoom, c.Room) {
 		return Config{}, errors.New("config: debug_room is the room questions are asked in; name another, or \"\" for none")
 	}

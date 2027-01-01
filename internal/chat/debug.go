@@ -14,17 +14,20 @@ import (
 	"github.com/laraande/apron-ask/internal/trace"
 )
 
-// maxDebugRefs bounds the answers whose debug message the bot remembers.
+// maxDebugRefs bounds the answers the bot remembers.
 const maxDebugRefs = 500
 
-// DebugRef says where the debug message of one answer is.
+// DebugRef is an answer the bot remembers: which question it answers,
+// whose trace a reaction to it is kept with, and where its debug message
+// is, when it has one.
 type DebugRef struct {
 	// Room is where the question was asked: the ask room or a thread.
 	Room string `json:"room"`
 	// Asker is who asked.
 	Asker string `json:"asker"`
 	// Question and Answer are the message_ids of the two, and Debug that
-	// of the message about them in the debug room.
+	// of the message about them in the debug room: 0 where the bot posted
+	// none, having no debug room or no way to post there.
 	Question int64 `json:"question"`
 	Answer   int64 `json:"answer"`
 	Debug    int64 `json:"debug"`
@@ -91,12 +94,30 @@ func (s *Service) openDebug(ctx context.Context, rooms apron.RoomListResult, ask
 	s.log.Info("debug room", "room", s.debug)
 }
 
-// report posts what an answer took to the debug room, and remembers
-// where, so that who asked can be given a link to it.
+// report posts what an answer took to the debug room, and remembers the
+// answer: where that message is, so that who asked can be given a link
+// to it, and which question it answers, so that a reaction to it is kept
+// with its trace. With no debug room it remembers the answer alone.
 func (s *Service) report(ctx context.Context, roomID string, m apron.Message, answerID apron.LogID, result answer.Result, took time.Duration, failed error) {
-	if s.debug == "" {
+	ref := DebugRef{Room: roomID, Asker: m.From.UserID, Question: int64(m.MessageID), Answer: int64(answerID)}
+	if s.debug != "" {
+		var posted apron.MessageResult
+		post := apron.MessageParams{RoomID: s.debug, Body: apron.Body{Text: s.reportText(roomID, m, answerID, result, took, failed), Format: apron.Markdown}}
+		if err := s.call(ctx, "debug-"+m.MessageID.String(), "message", post, &posted); err != nil {
+			s.log.Warn("posting to the debug room", "error", errClass(err))
+		}
+		ref.Debug = int64(posted.MessageID)
+	}
+	if ref.Answer == 0 && ref.Debug == 0 {
 		return
 	}
+	if err := s.store.addDebug(ref); err != nil {
+		s.log.Error("saving the debug reference", "error", err.Error())
+	}
+}
+
+// reportText is what the debug room is told of one answer.
+func (s *Service) reportText(roomID string, m apron.Message, answerID apron.LogID, result answer.Result, took time.Duration, failed error) string {
 	var b strings.Builder
 	where := "the ask room"
 	if roomID != s.room {
@@ -160,16 +181,7 @@ func (s *Service) report(ctx context.Context, roomID string, m apron.Message, an
 			fmt.Fprintf(&b, "\nTrace `%s`: on the bot's machine, `apron-ask trace %s`\n", t.ID, t.ID)
 		}
 	}
-	var posted apron.MessageResult
-	post := apron.MessageParams{RoomID: s.debug, Body: apron.Body{Text: b.String(), Format: apron.Markdown}}
-	if err := s.call(ctx, "debug-"+m.MessageID.String(), "message", post, &posted); err != nil {
-		s.log.Warn("posting to the debug room", "error", errClass(err))
-		return
-	}
-	ref := DebugRef{Room: roomID, Asker: m.From.UserID, Question: int64(m.MessageID), Answer: int64(answerID), Debug: int64(posted.MessageID)}
-	if err := s.store.addDebug(ref); err != nil {
-		s.log.Error("saving the debug reference", "error", err.Error())
-	}
+	return b.String()
 }
 
 func plural(n int, word string) string {
@@ -193,6 +205,8 @@ func (s *Service) showDebug(ctx context.Context, roomID string, m apron.Message)
 	var found []DebugRef
 	for _, ref := range refs {
 		switch {
+		case ref.Debug == 0:
+			// An answer with no message in the debug room.
 		case about != 0:
 			if ref.Answer == about || ref.Question == about {
 				found = []DebugRef{ref}
@@ -234,8 +248,8 @@ func (s *Service) showDebug(ctx context.Context, roomID string, m apron.Message)
 const wrong = "👎"
 
 // feedback records how someone the bot answers reacted to an answer of
-// its, in the answer's trace, and says in the debug room when they marked
-// it as wrong.
+// its, in the answer's trace, and says in the debug room, where there is
+// one, when they marked it as wrong.
 func (s *Service) feedback(ctx context.Context, reactions apron.Reactions) {
 	var ref DebugRef
 	for _, r := range s.store.debugRefs() {
@@ -281,8 +295,11 @@ func (s *Service) feedback(ctx context.Context, reactions apron.Reactions) {
 		if s.debug == "" {
 			continue
 		}
-		text := fmt.Sprintf("%s **%s** marked %s as wrong · %s · trace `%s`", wrong, user,
-			link("the answer", ref.Room, ref.Answer), link("what it took", s.debug, ref.Debug), id)
+		text := fmt.Sprintf("%s **%s** marked %s as wrong", wrong, user, link("the answer", ref.Room, ref.Answer))
+		if ref.Debug != 0 {
+			text += " · " + link("what it took", s.debug, ref.Debug)
+		}
+		text += fmt.Sprintf(" · trace `%s`", id)
 		post := apron.MessageParams{RoomID: s.debug, Body: apron.Body{Text: text, Format: apron.Markdown}}
 		if err := s.call(ctx, "", "message", post, nil); err != nil {
 			s.log.Warn("posting to the debug room", "error", errClass(err))

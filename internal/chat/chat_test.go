@@ -1389,6 +1389,88 @@ func TestPrivateAskRoomGetsNoDebugRoomOfTheBotsOwn(t *testing.T) {
 	eventually(t, "the answer is reported in the room lars made", func() bool { return w.debugHas(debug, "asked in the ask room") })
 }
 
+// A reaction to an answer is kept with the answer's trace also where the
+// bot has no debug room, as in a private ask room. An answer given then
+// has no report, whatever room the bot is given later.
+func TestFeedbackIsKeptWithoutADebugRoom(t *testing.T) {
+	react := func(t *testing.T, c *aprondtest.Client, id apron.LogID, emojis ...string) {
+		t.Helper()
+		if err := c.Call("reactions", &apron.ReactionsParams{MessageID: id, Emojis: emojis}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	marked := func(t *testing.T, w *world, question apron.LogID) {
+		t.Helper()
+		eventually(t, "the trace has the feedback", func() bool {
+			record, _ := w.traces.Load(question.String())
+			return len(record.Feedback) == 1 && record.Feedback[0].User == "lars" && slices.Equal(record.Feedback[0].Emojis, []string{"👎"})
+		})
+		eventually(t, "the log says it was marked as wrong", func() bool {
+			return strings.Contains(w.logs.String(), "an answer was marked as wrong")
+		})
+	}
+	for name, set := range map[string]func(*world){
+		"turned off":               func(w *world) { w.noDebug = true },
+		"the server makes no room": func(w *world) { w.wrap = func(conn apron.Conn) apron.Conn { return noRooms{conn.(*client.Conn)} } },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			set(w)
+			w.traces = trace.Open(filepath.Join(w.dir, "traces"), 14)
+			w.start()
+			question, err := w.lars.Post(w.room, "How do I cancel an upload?")
+			if err != nil {
+				t.Fatal(err)
+			}
+			react(t, w.lars, w.lars.Message(fromBot(question)).MessageID, "👎")
+			marked(t, w, question)
+		})
+	}
+	t.Run("a private ask room, and a room given later", func(t *testing.T) {
+		w := newWorldIn(t, true)
+		w.traces = trace.Open(filepath.Join(w.dir, "traces"), 14)
+		service := w.start()
+		first, err := w.lars.Post(w.room, "How do I cancel an upload?")
+		if err != nil {
+			t.Fatal(err)
+		}
+		firstReply := w.lars.Message(fromBot(first))
+		second, err := w.lars.Post(w.room, "And how do I start one?")
+		if err != nil {
+			t.Fatal(err)
+		}
+		react(t, w.lars, w.lars.Message(fromBot(second)).MessageID, "👎")
+		marked(t, w, second)
+		service.Close()
+
+		debug, err := w.lars.CreateRoom("what the bot did", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.lars.Call("room_join", apron.RoomJoinParams{RoomID: debug, UserID: botID}, nil); err != nil {
+			t.Fatal(err)
+		}
+		w.debug = debug
+		w.start()
+		// The first answer has no report in the room: the bot links to none.
+		request, err := w.lars.Post(w.room, "debug", aprond.ReplyTo(firstReply.MessageID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := w.lars.Message(fromBot(request)); !strings.Contains(got.Body.Text, "no debug log for that") {
+			t.Errorf("the reply to debug = %q", got.Body.Text)
+		}
+		// Marked as wrong now, it is named in the room, with its trace.
+		react(t, w.lars, firstReply.MessageID, "👎")
+		eventually(t, "the room lars made says it was marked as wrong", func() bool {
+			return w.debugHas(debug, "**lars** marked") && w.debugHas(debug, "trace `"+first.String()+"`")
+		})
+		if w.debugHas(debug, "message=0)") {
+			t.Error("the room lars made links to a report that was never posted")
+		}
+	})
+}
+
 // The first time a version of the bot runs in a room, it says so there,
 // with what is new in it; a restart of the same version says nothing.
 func TestNewVersionIsAnnouncedOnce(t *testing.T) {

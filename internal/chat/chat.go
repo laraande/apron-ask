@@ -1005,7 +1005,10 @@ func (s *Service) onEvent(ctx context.Context, _ *bot.Bot, ev feed.Event) {
 		return
 	}
 	if ev.Reactions != nil {
-		s.feedback(ctx, *ev.Reactions)
+		// Behind the room's answers: one given a moment ago may not be
+		// among those the bot remembers yet.
+		reactions := *ev.Reactions
+		s.enqueue(reactions.RoomID, func() { s.feedback(s.ctx, reactions) })
 	}
 	membership := ev.Membership
 	if membership == nil {

@@ -112,9 +112,9 @@ the bot set one up, and the bot says so when you ask for the log.
 ## Say an answer is wrong
 
 React to the answer with 👎 (`+` opens the reactions in apron-tui). The bot
-notes it in the debug room with links to the answer and its report, and
 records it with the answer's trace, where whoever runs the bot can see all
-that went into it.
+that went into it. Where there is a debug room, it notes it there too, with
+links to the answer and its report.
 
 ## What it knows about itself
 

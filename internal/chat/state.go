@@ -38,7 +38,7 @@ type saved struct {
 	AskAnswered int64 `json:"ask_answered"`
 	// Threads are the open sessions, by thread.
 	Threads map[string]Session `json:"threads"`
-	// Debug says where the debug messages of the last answers are.
+	// Debug are the last answers, and where the debug message of each is.
 	Debug []DebugRef `json:"debug,omitempty"`
 	// Ended are the threads whose sessions the bot ended, the newest
 	// last: it does not take those up again.
@@ -167,8 +167,8 @@ func (s *store) setVersion(version string) error {
 	return s.saveLocked()
 }
 
-// addDebug remembers where an answer's debug message is, and forgets the
-// oldest when there are too many.
+// addDebug remembers an answer and where its debug message is, and
+// forgets the oldest when there are too many.
 func (s *store) addDebug(ref DebugRef) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -179,7 +179,7 @@ func (s *store) addDebug(ref DebugRef) error {
 	return s.saveLocked()
 }
 
-// debugRefs returns where the debug messages are, oldest first.
+// debugRefs returns the answers the bot remembers, oldest first.
 func (s *store) debugRefs() []DebugRef {
 	s.mu.Lock()
 	defer s.mu.Unlock()
