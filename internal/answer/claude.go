@@ -44,6 +44,9 @@ type Config struct {
 	PerMinute      int
 	// LinkHosts are the hosts an answer may link to.
 	LinkHosts []string
+	// Links puts under an answer a link to GitHub for each reference in
+	// it to a folder that is a checkout of a repository there.
+	Links bool
 	// OnPrompt, if set, is given the fixed part of the prompt and its
 	// hash whenever it is made or looked at again, to keep beside the
 	// traces that name it.
@@ -170,7 +173,11 @@ func (c *Claude) Prefix(ctx context.Context) string {
 	if stamp := c.src.Stamp(ctx); stamp != c.stamp || c.prefix == "" {
 		c.stamp = stamp
 		commits := c.src.Commits()
-		c.prefix = about(c.cfg.Version, commits) +
+		note := ""
+		if c.cfg.Links && len(c.src.OnWeb()) > 0 {
+			note = linksNote
+		}
+		c.prefix = about(c.cfg.Version, commits) + note +
 			"# The sources\n\nPaths are <folder>/<path in the folder>. A number before a heading is the line it is on.\n\n" +
 			c.src.Outline(ctx) + "# Pinned files\n\nThese are whole, each line after its number.\n\n" + c.src.Pinned()
 		c.version = trace.Version{Model: c.cfg.Model, Effort: c.cfg.Effort, Prompt: trace.Hash(rules + "\n\n" + c.prefix)}
@@ -253,7 +260,14 @@ func (c *Claude) limited() bool {
 func (c *Claude) Answer(ctx context.Context, r Request) (Result, error) {
 	report := &Report{Model: c.cfg.Model, Effort: c.cfg.Effort, DayCapUSD: c.spend.Cap()}
 	record := &trace.Record{Question: r.Text, Version: c.Version(ctx)}
-	for _, turn := range r.Prior {
+	// An earlier answer comes as it was posted, with the bot's list of
+	// links under it: the model gets its own words back, without it.
+	turns := make([]Turn, len(r.Prior))
+	for i, turn := range r.Prior {
+		if turn.Assistant {
+			turn.Text = Unlinked(turn.Text)
+		}
+		turns[i] = turn
 		record.Prior = append(record.Prior, trace.Turn{Assistant: turn.Assistant, Text: turn.Text})
 	}
 	if c.limited() {
@@ -280,9 +294,9 @@ func (c *Claude) Answer(ctx context.Context, r Request) (Result, error) {
 			"usd", fmt.Sprintf("%.5f", cost), "day_usd", fmt.Sprintf("%.4f", c.spend.Today()))
 	}()
 
-	messages := prior(r.Prior)
+	messages := prior(turns)
 	question := []anthropic.ContentBlockParamUnion{anthropic.NewTextBlock(r.Text)}
-	if note := c.earlier(r.Prior); note != "" {
+	if note := c.earlier(turns); note != "" {
 		record.Context = note
 		question = slices.Insert(question, 0, anthropic.NewTextBlock(note))
 	}
@@ -374,10 +388,15 @@ func (c *Claude) Answer(ctx context.Context, r Request) (Result, error) {
 		case last:
 			report.Note = "the last request had no tools: a cap was near"
 		}
-		for _, cite := range c.src.Citations(answer) {
+		cites := c.src.Citations(answer)
+		for _, cite := range cites {
 			record.Citations = append(record.Citations, trace.Citation{Ref: cite.Ref, OK: cite.OK, Why: cite.Why})
 		}
-		return Result{Text: Scrub(answer, c.cfg.LinkHosts), Report: report, Trace: record}, nil
+		posted := Scrub(answer, c.cfg.LinkHosts)
+		if c.cfg.Links {
+			posted = linked(posted, c.src, cites)
+		}
+		return Result{Text: posted, Report: report, Trace: record}, nil
 	}
 }
 

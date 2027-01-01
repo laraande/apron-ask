@@ -19,7 +19,7 @@ and reads whatever folders it is given.
 - It answers with Claude Haiku 5.5 from the folders in its configuration,
   through three tools that list, search and read inside them and do nothing
   else. Answers cite `path:line`, and the bot checks that each reference
-  exists.
+  exists and lists a link to it on GitHub under the answer.
 - Each answer gets a report in a debug room (`ask-debug`): time, cost, tokens,
   and what was looked up. Reply `debug` to an answer for a link to its report.
   A 👎 on an answer is recorded.
