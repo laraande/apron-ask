@@ -231,6 +231,7 @@ filled in, and they print no secret.
 | `make check` | What CI checks of the code: gofmt, `go vet`, `go test -race`, and the tests of `scripts/dev.py`. |
 | `make start` | Builds the image of this tree and starts it as a container in the background. |
 | `make logs`, `make status`, `make stop`, `make restart` | Follow, look at, stop, or rebuild and restart that container. Its state is kept in a volume. |
+| `make renew` | Gets the bot a new token with its renewal key, and restarts the container with it: see [A token that is renewed](#a-token-that-is-renewed). |
 | `make ctrace` | `make trace` for the container: lists its answers, or prints one with `ARGS="--full <id>"`. `make trace` shows only those of the bot run from source. |
 | `make foreground` | Runs the container in this terminal instead, to see why one does not start. |
 | `make smoke` | Builds the image and checks it as CI does: not as root, read-only, the commits it answers from, links to GitHub, and no start without a key. |
@@ -285,8 +286,8 @@ APRON_ASK_ALLOW=user_1,user_2
 APRON_ASK_BOT_NAME=docs bot
 ```
 
-- **It holds those settings, `APRON_ASK_DEBUG_ROOM` and `APRON_ASK_ANSWER`,
-  and nothing else.**
+- **It holds those settings, `APRON_ASK_DEBUG_ROOM`, `APRON_ASK_ANSWER` and
+  where a token is renewed (below), and nothing else.**
   No secret's value goes in it: the token stays in the file that
   `APRON_TOKEN_FILE` names, and the key comes in the environment. A file
   that sets anything else, or that others on the machine can read, is
@@ -297,9 +298,47 @@ APRON_ASK_BOT_NAME=docs bot
 - **The file and the environment may not disagree.** A setting that is in
   both, with two values, stops the command, so a variable left over in a
   shell does not send a container to another room.
-- **It is for the container's commands**: `start`, `restart`, `stop`, `logs`,
-  `status`, `foreground`, `ctrace`. `make run` and the rest from source
-  refuse it, since they use this machine's configuration and state.
+- **It is for the container's commands**: `start`, `restart`, `renew`,
+  `stop`, `logs`, `status`, `foreground`, `ctrace`. `make run` and the rest
+  from source refuse it, since they use this machine's configuration and
+  state.
+
+### A token that is renewed
+
+Some servers give a bot a token that lasts hours or days, and a renewal key
+to get the next one with. The bot never holds that key. Renewing is done
+from outside it, by `make renew`, which asks the server for a new token,
+puts it in the token file, and restarts the container, which starts with it.
+
+```sh
+# in ~/.config/apron-ask/deploy/demo.env
+APRON_RENEW_URL=https://chat.example.org/bots/token
+APRON_RENEW_KEY_FILE=~/.config/apron-ask/demo.key
+APRON_RENEW_LIFETIME=168h
+```
+
+```sh
+chmod 600 ~/.config/apron-ask/demo.key
+ANTHROPIC_API_KEY=... make renew DEPLOY=demo
+```
+
+- **Run it more often than a token lasts**, with whatever runs things on a
+  schedule on your machine: each day for a token of seven days, `168h`,
+  which is what it asks for unless `APRON_RENEW_LIFETIME` says otherwise.
+  A few missed days then do no harm. Where a server ends a connection when
+  its token expires, a bot that was not renewed in time stops, and the next
+  `make renew` starts it again.
+- **The restart is the renewal.** The bot is away for under a minute, and
+  takes up what was asked meanwhile, as after any restart. It starts the
+  container, so it needs the key for the model's API, as `make restart`
+  does.
+- **The renewal key** is in a file that only you can read, or in
+  `APRON_RENEW_KEY` in the environment. It goes in no deployment's file and
+  in no container. It is sent to `APRON_RENEW_URL` and nowhere else: only
+  over https, and an answer that sends the request on is not followed.
+- **When the server gives no token, nothing changes.** The token file and
+  the container are as they were, and the command ends with a failing
+  status and the reason: the status of the server's answer, never its text.
 
 ## What it keeps
 
@@ -461,7 +500,8 @@ Ask whoever runs it for:
 
 - **An account for the bot alone**, with the role `bot`, limited to the one
   room and its threads, and a token for it. Ask how long the token lasts
-  (aprond's last 30 days by default) and how it is renewed.
+  (aprond's last 30 days by default) and how it is renewed: with a renewal
+  key, `make renew` does it ([A token that is renewed](#a-token-that-is-renewed)).
 - **The room**, and whether the bot may start the debug room beside it. Set
   `debug_room = ""` if not. In a private room it starts none (see below).
 - **Their agreement** that what is asked in that room goes to Anthropic's
@@ -482,4 +522,4 @@ Ask whoever runs it for:
 | `no debug room: the ask room is private…` | Nothing is wrong: the bot answers, and `make ctrace` shows what each answer took. A private room the bot made could be entered by nobody else, so it makes none. To have one, see [A debug room beside a private room](#a-debug-room-beside-a-private-room). |
 | It runs, and someone gets no answer | The line `ready` says how many people it answers (`allowed=`), and `not answering someone who is not on the allowlist` names, once, each person it passed over. Add their user_id to `allow`, or to `APRON_ASK_ALLOW` with commas between. |
 | `the bot's name is not changed` | The server refused `bot_name`, for the reason the line gives. The bot answers under the name its account has; choose a name the server takes, or leave `bot_name` out. |
-| A sign-in that is refused | The token is wrong or has expired. On a local aprond, a restart writes a new one to the token file. |
+| A sign-in that is refused | The token is wrong or has expired. On a local aprond, a restart writes a new one to the token file. Where the server gave a renewal key, `make renew` gets the next one. |

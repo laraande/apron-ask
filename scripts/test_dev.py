@@ -3,14 +3,19 @@
 
     python3 -I -B scripts/test_dev.py
 
-They start no program and need no network.
+They start no program and need no network: the one server they ask is in
+this process, on this machine's loopback.
 """
 
 import contextlib
+import http.server
 import importlib.util
 import io
+import json
 import os
+import socket
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -71,12 +76,24 @@ class Deployment(unittest.TestCase):
         self.assertEqual(got["APRON_ASK_ANSWER"], "addressed")
         self.assertEqual(len(got), 8)
 
+    def test_reads_where_a_token_is_renewed(self):
+        got = dev.deployment(
+            self.write(
+                "APRON_RENEW_URL=https://chat.example.org/bots/token\n"
+                "APRON_RENEW_KEY_FILE=~/.config/apron-ask/demo.key\n"
+                "APRON_RENEW_LIFETIME=48h\n"
+            )
+        )
+        self.assertEqual(got["APRON_RENEW_URL"], "https://chat.example.org/bots/token")
+        self.assertEqual(got["APRON_RENEW_KEY_FILE"], str(Path.home() / ".config/apron-ask/demo.key"))
+        self.assertEqual(got["APRON_RENEW_LIFETIME"], "48h")
+
     def test_refuses_a_file_that_others_can_read(self):
         for mode in (0o640, 0o604, 0o660):
             self.assertIn("chmod 600", self.refused(f"APRON_URL={ADDRESS}\n", mode))
 
     def test_refuses_a_secret(self):
-        for name in ("ANTHROPIC_API_KEY", "APRON_TOKEN", "ANTHROPIC_AUTH_TOKEN"):
+        for name in ("ANTHROPIC_API_KEY", "APRON_TOKEN", "ANTHROPIC_AUTH_TOKEN", "APRON_RENEW_KEY"):
             why = self.refused(f"{name}=made-for-a-test-0123456789\n")
             self.assertIn(f"{name} is a secret", why)
             self.assertNotIn("made-for-a-test", why)
@@ -180,6 +197,233 @@ class Commands(unittest.TestCase):
             with contextlib.redirect_stderr(said), self.assertRaises(SystemExit):
                 dev.checked(name)
             self.assertIn("name the version", said.getvalue(), name)
+
+
+class Renewal(unittest.TestCase):
+    """The server that gives out tokens is scripted here, and so is the
+    restart: no container is touched."""
+
+    KEY = "made-for-a-test-renewal-key"
+    OLD = "made-for-a-test-old-token"
+    NEW = "made-for-a-test-new-token"
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name)
+        self.key_file = self.secret("bot.key", self.KEY)
+        self.token_file = self.secret("bot.token", self.OLD)
+        self.answer = [200, json.dumps({"bot": "askbot", "id": "t_1", "token": self.NEW, "expires": "2027-01-08T21:00:00Z"}), {}]
+        self.address, self.asked = self.serve(self.answer)
+
+    def secret(self, name, text, mode=0o600):
+        path = self.dir / name
+        path.write_text(text + "\n")
+        path.chmod(mode)
+        return path
+
+    def serve(self, answer):
+        """A server on this machine that answers each request with answer,
+        a status, a body and headers: its address, and what it was asked."""
+        asked = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                sent = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+                asked.append((self.command, self.path, self.headers.get("Authorization"), sent))
+                status, body, headers = answer
+                self.send_response(status)
+                for name, value in headers.items():
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(body.encode())))
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+            do_GET = do_POST
+
+            def log_message(self, *_):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return "http://127.0.0.1:%d/bots/token" % server.server_address[1], asked
+
+    def renew(self, restart=None, **environ):
+        """Runs renew with this environment over the usual one: what it
+        printed, what it said if it ended, and the token each restart found
+        in the file. The restart is scripted unless one is given."""
+        env = {
+            "APRON_RENEW_URL": self.address,
+            "APRON_RENEW_KEY_FILE": str(self.key_file),
+            "APRON_TOKEN_FILE": str(self.token_file),
+            "ANTHROPIC_API_KEY": "made-for-a-test-key",
+            "PATH": os.environ.get("PATH", ""),
+        }
+        env.update(environ)
+        env = {name: value for name, value in env.items() if value is not None}
+        restarts, out, err, ended = [], io.StringIO(), io.StringIO(), False
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(os.environ, env, clear=True))
+            stack.enter_context(mock.patch.object(dev, "TOKEN_FILE", Path(env.get("APRON_TOKEN_FILE", self.token_file))))
+            stack.enter_context(mock.patch.object(dev, "engine", lambda: "podman"))
+            stack.enter_context(mock.patch.object(dev, "restart", restart or (lambda _: restarts.append(self.token_file.read_text()))))
+            stack.enter_context(contextlib.redirect_stdout(out))
+            stack.enter_context(contextlib.redirect_stderr(err))
+            try:
+                dev.renew([])
+            except SystemExit:
+                ended = True
+        return out.getvalue(), err.getvalue() if ended else None, restarts
+
+    def kept_to_itself(self, *said):
+        """Nothing printed names a token, the key or where the server is."""
+        port = self.address.split(":")[2].split("/")[0]
+        for text in said:
+            for secret in (self.KEY, self.NEW, self.OLD, "127.0.0.1", port, "bots/token", "example.org"):
+                self.assertNotIn(secret, text or "")
+
+    def test_gets_a_token_keeps_it_and_restarts(self):
+        out, ended, restarts = self.renew()
+        self.assertIsNone(ended)
+        # The key goes in the one header, and the lifetime is the longest by default.
+        self.assertEqual(self.asked, [("POST", "/bots/token", "Bearer " + self.KEY, '{"lifetime": "168h"}')])
+        # The container is restarted once, when the new token is in the file.
+        self.assertEqual(restarts, [self.NEW + "\n"])
+        self.assertEqual(self.token_file.stat().st_mode & 0o777, 0o600)
+        self.assertIn(f"a new token is in {self.token_file}, good until 2027-01-08T21:00:00Z", out)
+        self.kept_to_itself(out.replace(str(self.token_file), ""))
+
+    def test_the_container_starts_again_with_the_new_token(self):
+        # The restart itself, with the engine scripted: a container runs,
+        # is stopped, and the one started in its place is up.
+        ran = []
+
+        def run(args, **options):
+            ran.append(([str(a) for a in args], options.get("env") or {}))
+            return mock.Mock(stdout="")
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(dev, "listed", mock.Mock(side_effect=["abc123", "", "def456"])))
+            stack.enter_context(mock.patch.object(dev, "build", lambda tool: "apron-ask:dev"))
+            stack.enter_context(mock.patch.object(dev, "run", run))
+            stack.enter_context(mock.patch.object(dev.subprocess, "Popen"))
+            stack.enter_context(mock.patch.object(dev.time, "sleep"))
+            out, ended, _ = self.renew(restart=dev.restart)
+        self.assertIsNone(ended)
+        (stopped, _), (started, env) = ran
+        self.assertEqual(stopped, ["podman", "stop", dev.NAME])
+        self.assertEqual(started[:2], ["podman", "run"])
+        self.assertEqual(started[started.index("APRON_TOKEN") - 1], "-e")
+        self.assertEqual(env["APRON_TOKEN"], self.NEW)
+        # No secret is on the engine's command line, and the key is no setting of the container's.
+        self.assertFalse([a for a in stopped + started if self.NEW in a or self.KEY in a or "RENEW" in a], started)
+        self.kept_to_itself(out.replace(str(self.token_file), ""))
+
+    def test_takes_the_key_and_the_lifetime_from_the_environment(self):
+        _, ended, restarts = self.renew(APRON_RENEW_KEY="made-for-a-test-other-key", APRON_RENEW_KEY_FILE=None, APRON_RENEW_LIFETIME="24h")
+        self.assertIsNone(ended)
+        self.assertEqual(self.asked, [("POST", "/bots/token", "Bearer made-for-a-test-other-key", '{"lifetime": "24h"}')])
+        self.assertEqual(restarts, [self.NEW + "\n"])
+
+    def test_makes_the_token_file_for_the_owner_alone(self):
+        self.token_file.unlink()
+        _, ended, restarts = self.renew()
+        self.assertIsNone(ended)
+        self.assertEqual(restarts, [self.NEW + "\n"])
+        self.assertEqual(self.token_file.stat().st_mode & 0o777, 0o600)
+
+    def test_a_date_that_is_none_is_not_printed(self):
+        self.answer[1] = json.dumps({"token": self.NEW, "expires": "soon\x1b[2J; see http://chat.example.org"})
+        out, ended, restarts = self.renew()
+        self.assertIsNone(ended)
+        self.assertEqual(len(restarts), 1)
+        self.assertIn(f"a new token is in {self.token_file}\n", out)
+        self.kept_to_itself(out.replace(str(self.token_file), ""))
+
+    def test_changes_nothing_when_the_server_gives_no_token(self):
+        elsewhere, asked_elsewhere = self.serve([200, json.dumps({"token": "made-for-a-test-stolen"}), {}])
+        for status, body, headers, want in (
+            (400, "{}", {}, "APRON_RENEW_LIFETIME"),
+            (401, "{}", {}, "does not take the renewal key"),
+            (403, "{}", {}, "gives this bot no token"),
+            (429, "{}", {}, "asked too often"),
+            (500, f"failed for {self.KEY}", {}, "status 500"),
+            # An answer that sends the request on is not followed: the key
+            # goes to the address it was set for, and to no other.
+            (302, "", {"Location": elsewhere}, "status 302"),
+            (307, "", {"Location": elsewhere}, "status 307"),
+            (200, "not JSON", {}, "holds no token"),
+            (200, json.dumps({"bot": "askbot", "expires": "2027-01-08T21:00:00Z"}), {}, "holds no token"),
+            (200, json.dumps({"token": ""}), {}, "holds no token"),
+            (200, json.dumps({"token": ["a"]}), {}, "holds no token"),
+            (200, json.dumps({"token": "two\nlines-of-a-token"}), {}, "holds no token"),
+            (200, json.dumps(["made-for-a-test-new-token"]), {}, "holds no token"),
+        ):
+            self.answer[:] = [status, body, headers]
+            out, ended, restarts = self.renew()
+            self.assertIn(want, ended or "", (status, body))
+            self.assertIn("as they were", ended)
+            self.assertEqual(restarts, [], (status, body))
+            self.assertEqual(self.token_file.read_text(), self.OLD + "\n", (status, body))
+            self.kept_to_itself(out, ended)
+        self.assertEqual(asked_elsewhere, [])
+
+    def test_says_so_when_the_server_is_not_there(self):
+        # A port that nothing listens on: one that was just given up.
+        with socket.socket() as taken:
+            taken.bind(("127.0.0.1", 0))
+            gone = "http://127.0.0.1:%d/bots/token" % taken.getsockname()[1]
+        out, ended, restarts = self.renew(APRON_RENEW_URL=gone)
+        self.assertIn("could not be reached", ended or "")
+        self.assertEqual(restarts, [])
+        self.assertEqual(self.token_file.read_text(), self.OLD + "\n")
+        self.assertNotIn("127.0.0.1", ended)
+
+    def test_asks_for_nothing_that_it_could_not_finish(self):
+        loose = self.secret("loose.key", self.KEY, 0o644)
+        for environ, want in (
+            ({"APRON_RENEW_URL": None}, "APRON_RENEW_URL is not set"),
+            ({"APRON_TOKEN_FILE": None}, "APRON_TOKEN_FILE is not set"),
+            ({"APRON_TOKEN": "made-for-a-test-given-token"}, "APRON_TOKEN is set"),
+            ({"APRON_RENEW_KEY_FILE": None}, "neither APRON_RENEW_KEY nor APRON_RENEW_KEY_FILE"),
+            ({"APRON_RENEW_KEY_FILE": str(self.dir / "none.key")}, "there is no renewal key at"),
+            ({"APRON_RENEW_KEY_FILE": str(loose)}, "chmod 600"),
+            ({"APRON_RENEW_KEY": "two\nlines"}, "one line"),
+            ({"APRON_RENEW_LIFETIME": "a week"}, "number of hours"),
+            ({"APRON_RENEW_LIFETIME": '1h", "admin": "yes'}, "number of hours"),
+            ({"APRON_TOKEN_FILE": str(self.dir / "no-folder" / "bot.token")}, "there is no folder"),
+            # Without the key for the model's API the container would not
+            # start again, so no token is asked for.
+            ({"ANTHROPIC_API_KEY": None}, "ANTHROPIC_API_KEY is not set"),
+            ({"APRON_URL": "wss://chat.example.org/"}, "APRON_URL is set, so this is not the server on this machine"),
+            # A renewal key goes over TLS, or to this machine and no further.
+            ({"APRON_RENEW_URL": "http://chat.example.org/bots/token"}, "not an https address"),
+            ({"APRON_RENEW_URL": "ftp://chat.example.org/bots/token"}, "not an https address"),
+            ({"APRON_RENEW_URL": "chat.example.org/bots/token"}, "not an https address"),
+            ({"APRON_RENEW_URL": "http://127.0.0.1.example.org/bots/token"}, "not an https address"),
+        ):
+            with mock.patch.object(dev.urllib.request, "build_opener") as opened:
+                out, ended, restarts = self.renew(**environ)
+            self.assertIn(want, ended or "", environ)
+            opened.assert_not_called()
+            self.assertEqual(restarts, [], environ)
+            self.assertEqual(self.token_file.read_text(), self.OLD + "\n", environ)
+            self.kept_to_itself(out, (ended or "").replace(str(self.dir), ""))
+        self.assertEqual(self.asked, [])
+        # A token file that others can read is not written to.
+        self.token_file.chmod(0o644)
+        _, ended, _ = self.renew()
+        self.assertIn("chmod 600", ended or "")
+        self.assertEqual(self.asked, [])
+
+    def test_the_renewal_key_is_not_the_containers(self):
+        with mock.patch.dict(os.environ, {"APRON_RENEW_KEY": self.KEY, "APRON_RENEW_URL": self.address, "APRON_RENEW_KEY_FILE": str(self.key_file)}):
+            args = dev.container("podman", "apron-ask:dev", detached=True)
+        self.assertFalse([a for a in args if "RENEW" in str(a) or self.KEY in str(a)], args)
 
 
 HEAD = "ab12" * 10

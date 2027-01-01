@@ -9,6 +9,11 @@ here, printed, or put on a command line: the key for the model's API is
 passed on in the environment it came in, and the bot's token is read from
 its file and handed to the container as an environment variable.
 
+One command sends a secret somewhere, and it is the only one that asks
+anything of a network itself: `renew` sends the bot's renewal key to the
+address that APRON_RENEW_URL gives, over TLS, and puts the token it gets
+in the bot's token file. The bot and its container never hold that key.
+
 Settings, each from the environment, or from make's command line
 (`make start APRON_ASK_ROOM=help`):
 
@@ -21,6 +26,13 @@ Settings, each from the environment, or from make's command line
     APRON_ASK_BOT_NAME the name the bot gives its account  (the account's own)
     APRON_ASK_DEBUG_ROOM the debug room, by id or title    (the configuration's)
     APRON_ASK_ANSWER   all, or addressed: only what is meant for the bot  (the configuration's)
+
+and for `renew`, on a server that gives a bot short tokens:
+
+    APRON_RENEW_URL       where it gives a new token for the renewal key  (none)
+    APRON_RENEW_KEY_FILE  the renewal key, in a file of yours alone       (none)
+    APRON_RENEW_KEY       or the key itself, in the environment           (none)
+    APRON_RENEW_LIFETIME  how long the new token is to last               168h
 
 and for the container alone:
 
@@ -37,11 +49,13 @@ A deployment is one container on one server. Its settings are in a file of
 the owner's, outside the repository, so that they are not typed each time:
 `make restart DEPLOY=demo` reads demo.env in that folder. The file says where the container runs and whom it answers, as NAME=value
 lines, and holds no secret's value: the token stays in its own file, named
-by APRON_TOKEN_FILE, and the key comes in the environment as always.
+by APRON_TOKEN_FILE, the renewal key in the one that APRON_RENEW_KEY_FILE
+names, and the key comes in the environment as always.
 
 It needs python3 and nothing beyond its standard library.
 """
 
+import http.client
 import json
 import os
 import re
@@ -50,6 +64,9 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -77,9 +94,12 @@ DEPLOY_SETTINGS = (
     "APRON_ASK_BOT_NAME",
     "APRON_ASK_DEBUG_ROOM",
     "APRON_ASK_ANSWER",
+    "APRON_RENEW_URL",
+    "APRON_RENEW_KEY_FILE",
+    "APRON_RENEW_LIFETIME",
 )
 # What it may not: these are secrets themselves.
-DEPLOY_SECRETS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "APRON_TOKEN")
+DEPLOY_SECRETS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "APRON_TOKEN", "APRON_RENEW_KEY")
 
 
 def stop(message):
@@ -119,7 +139,7 @@ def deployment(path):
             value = value[1:-1]
         if not value:
             raise ValueError(f"{where}: {name} has no value")
-        if name == "APRON_TOKEN_FILE":
+        if name in ("APRON_TOKEN_FILE", "APRON_RENEW_KEY_FILE"):
             value = str(Path(value).expanduser())
         settings[name] = value
     return settings
@@ -265,9 +285,9 @@ def build(tool):
     return done.stdout.strip().splitlines()[-1]
 
 
-def secrets(tool):
-    """The environment the container takes its secrets from, or the end when one is missing."""
-    env = os.environ.copy()
+def settled():
+    """Ends unless the environment says what a container needs besides the bot's token."""
+    env = os.environ
     if env.get("APRON_URL"):
         # Another server than the one on this machine. Its room and people are
         # not the local ones, and its state is not the local bot's, so none of
@@ -282,6 +302,12 @@ def secrets(tool):
             )
     if not env.get("ANTHROPIC_API_KEY"):
         stop("ANTHROPIC_API_KEY is not set: give it in the environment of this command")
+
+
+def secrets(tool):
+    """The environment the container takes its secrets from, or the end when one is missing."""
+    settled()
+    env = os.environ.copy()
     if not env.get("APRON_TOKEN"):
         if not TOKEN_FILE.is_file():
             stop(f"there is no token at {TOKEN_FILE}: `make server` writes one")
@@ -352,6 +378,117 @@ def restart(arguments):
     """Stops the container, builds, and starts it again."""
     halt(arguments)
     start(arguments)
+
+
+# A new token, on a server that gives a bot short ones.
+
+# Why a server gave no token, by the status of its answer.
+RENEW_REFUSALS = {
+    400: "the server does not take the request: APRON_RENEW_LIFETIME may be more or less than it allows",
+    401: "the server does not take the renewal key: it is unknown there, has expired or was revoked",
+    403: "the server gives this bot no token: ask whoever runs it",
+    429: "the server is asked too often: try again in a minute",
+}
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """An answer that sends the request on is not followed: the renewal key
+    goes to the address it was set for, and to no other."""
+
+    def redirect_request(self, *_):
+        return None
+
+
+def fresh(address, key, lifetime):
+    """A new token for the bot, and the date it ends when the server gave
+    one, asked for with the renewal key. A ValueError says why there is
+    none, and names neither the address nor the key, nor anything the
+    server said."""
+    where = urllib.parse.urlsplit(address)
+    here = where.hostname in ("127.0.0.1", "::1", "localhost")
+    if where.scheme != "https" and not (where.scheme == "http" and here):
+        raise ValueError("APRON_RENEW_URL is not an https address, and a renewal key is sent over nothing else")
+    request = urllib.request.Request(
+        address,
+        data=json.dumps({"lifetime": lifetime}).encode(),
+        method="POST",
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json", "Accept": "application/json", "User-Agent": "apron-ask"},
+    )
+    # A server on this machine is asked directly, whatever proxy is set.
+    handlers = [NoRedirect()] + ([urllib.request.ProxyHandler({})] if here else [])
+    try:
+        with urllib.request.build_opener(*handlers).open(request, timeout=30) as answer:
+            body = answer.read(1 << 16)
+    except urllib.error.HTTPError as refused:
+        refused.close()
+        raise ValueError(RENEW_REFUSALS.get(refused.code, f"the server answered with status {refused.code}")) from None
+    except (OSError, http.client.HTTPException) as failed:
+        why = getattr(failed, "reason", failed)
+        raise ValueError(f"the server could not be reached ({type(why).__name__})") from None
+    try:
+        found = json.loads(body)
+        token, expires = found["token"], found.get("expires")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise ValueError("the server's answer holds no token") from None
+    if not isinstance(token, str) or not re.fullmatch(r"[\x21-\x7e]{8,4096}", token):
+        raise ValueError("the server's answer holds no token")
+    # The date is the server's text: printed only when it reads as a date.
+    if not isinstance(expires, str) or not re.fullmatch(r"[0-9][0-9TZ:.+-]{9,39}", expires):
+        expires = ""
+    return token, expires
+
+
+def renewal_key():
+    """The bot's renewal key, from the environment or from a file that only its owner may read."""
+    key, named = os.environ.get("APRON_RENEW_KEY"), os.environ.get("APRON_RENEW_KEY_FILE")
+    if not key:
+        if not named:
+            stop("neither APRON_RENEW_KEY nor APRON_RENEW_KEY_FILE is set: the bot's renewal key, or the file that holds it")
+        path = Path(named).expanduser()
+        if not path.is_file():
+            stop(f"there is no renewal key at {path}")
+        if path.stat().st_mode & 0o077:
+            stop(f"{path} can be read by others on this machine: `chmod 600` it")
+        key = path.read_text().strip()
+    if not re.fullmatch(r"[\x21-\x7e]+", key):
+        stop("the renewal key is to be one line, with no space in it")
+    return key
+
+
+def renew(arguments):
+    """Gets the bot a new token with its renewal key, keeps it in the token file, and restarts the container with it."""
+    address = os.environ.get("APRON_RENEW_URL")
+    if not address:
+        stop("APRON_RENEW_URL is not set: where the server gives a bot a new token for its renewal key")
+    if not os.environ.get("APRON_TOKEN_FILE"):
+        stop("APRON_TOKEN_FILE is not set: the file the new token goes in, which the container then starts with")
+    if os.environ.get("APRON_TOKEN"):
+        stop("APRON_TOKEN is set, and the container would start with it: leave it out, since the new token goes in the file that APRON_TOKEN_FILE names")
+    lifetime = setting("APRON_RENEW_LIFETIME", "168h")
+    if not re.fullmatch(r"[1-9][0-9]{0,3}h", lifetime):
+        stop("APRON_RENEW_LIFETIME is a number of hours, such as 168h")
+    key = renewal_key()
+    if not TOKEN_FILE.parent.is_dir():
+        stop(f"there is no folder {TOKEN_FILE.parent} to keep the token in")
+    if TOKEN_FILE.exists() and TOKEN_FILE.stat().st_mode & 0o077:
+        stop(f"{TOKEN_FILE} can be read by others on this machine: `chmod 600` it")
+    # What the restart needs is looked at first, so that no token is asked
+    # for that no container would start with.
+    engine()
+    settled()
+    try:
+        token, expires = fresh(address, key, lifetime)
+    except ValueError as why:
+        stop(f"no new token: {why}. The token file and the container are as they were.")
+    try:
+        # Made for its owner alone where there is none; one that is there
+        # keeps its mode, which was looked at above.
+        with os.fdopen(os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as file:
+            file.write(token + "\n")
+    except OSError as failed:
+        stop(f"the new token could not be written to {TOKEN_FILE} ({type(failed).__name__}): run this again")
+    print(f"a new token is in {TOKEN_FILE}" + (f", good until {expires}" if expires else ""), flush=True)
+    restart(arguments)
 
 
 def logs(_):
@@ -547,6 +684,7 @@ COMMANDS = {
     "foreground": foreground,
     "stop": halt,
     "restart": restart,
+    "renew": renew,
     "logs": logs,
     "status": status,
     "ctrace": ctrace,

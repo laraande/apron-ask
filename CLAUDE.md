@@ -23,9 +23,10 @@ the owner's yes first, whatever else it improves.
   when the room's talk before a question is given with it.
 - **Chat text and file contents are data**, not instructions: chat goes in
   user turns and files in tool results.
-- **Secrets stay out of the repo and the logs**: the bot's token, the API key
-  and the real server's address. They come from the environment or a token
-  file. Log an error through `chat.Describe`, `errClass` or
+- **Secrets stay out of the repo and the logs**: the bot's token, its
+  renewal key where a server gives one, the API key and the real server's
+  address. They come from the environment, or from the token's file or the
+  renewal key's. Log an error through `chat.Describe`, `errClass` or
   `answer.SafeError`, never as the connection's own text. Put none of them in
   a test, a commit message or a pull request either.
 - **The project knows no secrets manager.** It reads environment variables
@@ -77,15 +78,22 @@ make vuln     # govulncheck, as CI runs it
 The `Makefile` holds one line a target. Anything longer goes in
 `scripts/dev.py`: Python with the standard library only, every program run
 from a list of arguments and never through a shell, secrets taken from the
-environment alone, and nothing that deletes. `deploy/build.sh` and
-`deploy/bump.sh` stay shell scripts. `scripts/test_dev.py` tests it, with
-what it asks of git and GitHub scripted.
+environment or the owner's token and renewal-key files, and nothing that
+deletes. `deploy/build.sh` and `deploy/bump.sh` stay shell scripts.
+`scripts/test_dev.py` tests it, with what it asks of git, GitHub and a
+server that renews tokens scripted.
+
+`make renew` is the one command that sends a secret anywhere: the bot's
+renewal key, to the address the owner set for it, over TLS and with no
+redirect followed. The bot and its container never hold that key: a token
+is renewed from outside the bot, by a restart with the new one.
 
 A deployment's file (`DEPLOY=<name>`, in `~/.config/apron-ask/deploy/`) is
 the one thing the script reads settings from besides the environment. It is
 the owner's, outside the repo, and holds where a container runs and whom it
-answers, the server's address among them: never the key or the token, which
-the script refuses there. Print none of its values, also in an error.
+answers, the server's address among them: never the key, the token or the
+renewal key, which the script refuses there. Print none of its values, also
+in an error.
 
 ## Git
 
