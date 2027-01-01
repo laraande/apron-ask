@@ -273,12 +273,19 @@ func (c *Claude) Answer(ctx context.Context, r Request) (Result, error) {
 	if c.limited() {
 		report.Note, report.DayUSD = "too many questions in a minute: not sent to the model", c.spend.Today()
 		record.Note = report.Note
+		if r.Unsure {
+			// No notice goes under a message that may not be for the bot.
+			return Result{Pass: true, Report: report, Trace: record}, nil
+		}
 		return Result{Text: "_I am getting questions faster than I answer them. Ask again in a minute._", Report: report, Trace: record}, nil
 	}
 	if !c.spend.Reserve(c.cfg.MaxQuestionUSD) {
 		c.log.Warn("the day's budget is used up", "spent_usd", fmt.Sprintf("%.4f", c.spend.Today()))
 		report.Note, report.DayUSD = "the day's budget is used up: not sent to the model", c.spend.Today()
 		record.Note = report.Note
+		if r.Unsure {
+			return Result{Pass: true, Report: report, Trace: record}, nil
+		}
 		return Result{Text: "_Today's budget for answers is used up. Ask again tomorrow._", Report: report, Trace: record}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, answerTime)
@@ -295,12 +302,24 @@ func (c *Claude) Answer(ctx context.Context, r Request) (Result, error) {
 	}()
 
 	messages := prior(turns)
-	question := []anthropic.ContentBlockParamUnion{anthropic.NewTextBlock(r.Text)}
-	if note := c.earlier(turns); note != "" {
-		record.Context = note
-		question = slices.Insert(question, 0, anthropic.NewTextBlock(note))
+	// The bot's own notes come before the message, each a block of its
+	// own: on its earlier answers, on what was said in the room, and on
+	// whether the message is for it at all.
+	var notes []string
+	for _, note := range []string{c.earlier(turns), around(r.Around, r.Asker)} {
+		if note != "" {
+			notes = append(notes, note)
+		}
 	}
-	messages = append(messages, anthropic.NewUserMessage(question...))
+	if r.Unsure {
+		notes = append(notes, unsureNote)
+	}
+	var question []anthropic.ContentBlockParamUnion
+	for _, note := range notes {
+		question = append(question, anthropic.NewTextBlock(note))
+	}
+	record.Context = strings.Join(notes, "\n\n")
+	messages = append(messages, anthropic.NewUserMessage(append(question, anthropic.NewTextBlock(r.Text))...))
 	system := c.System(ctx)
 	lastPrompt := int64(0)
 	for {
@@ -367,10 +386,17 @@ func (c *Claude) Answer(ctx context.Context, r Request) (Result, error) {
 		case resp.StopReason == anthropic.StopReasonToolUse && len(results) > 0 && !last && cost < c.cfg.MaxQuestionUSD:
 			messages = append(messages, resp.ToParam(), anthropic.NewUserMessage(results...))
 			continue
+		case resp.StopReason == "refusal" && r.Unsure:
+			report.Note = "passed on: the model refused, and the message may not have been for the bot"
+			return Result{Pass: true, Report: report, Trace: record}, nil
 		case resp.StopReason == "refusal":
 			return Result{Text: "_I can't help with that one._", Report: report, Trace: record}, nil
 		}
 		answer := strings.TrimSpace(text.String())
+		if r.Unsure && (passes(answer) || answer == "" && len(report.Steps) == 0) {
+			report.Note = "passed on: the model took the message for one that was not for the bot"
+			return Result{Pass: true, Report: report, Trace: record}, nil
+		}
 		capped := last || resp.StopReason == anthropic.StopReasonToolUse
 		switch {
 		case answer == "" && capped && len(report.Steps) > 0:

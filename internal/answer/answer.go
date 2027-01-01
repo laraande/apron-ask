@@ -21,6 +21,24 @@ type Request struct {
 	// Prior are the earlier turns of the conversation, oldest first: what
 	// the people the bot answers wrote, and what it answered.
 	Prior []Turn
+	// Around is what was said in the room before the message, oldest
+	// first, that is no part of Prior: by the people the bot answers, to
+	// each other or to it, and by the bot. It is given where people also
+	// talk to each other in the room, so that a message such as "what do
+	// you think?" has what it is about. It is untrusted.
+	Around []Said
+	// Unsure is set for a message that may not be meant for the bot. The
+	// model may then pass on it: see Result.Pass.
+	Unsure bool
+}
+
+// Said is one message of a room.
+type Said struct {
+	// By is the user_id of who wrote it, and Bot is set for one of the
+	// bot's own.
+	By   string
+	Bot  bool
+	Text string
 }
 
 // Turn is one earlier message of a conversation.
@@ -35,6 +53,11 @@ type Turn struct {
 type Result struct {
 	// Text is the answer, as markdown.
 	Text string
+	// Pass is set when there is no answer to post: the message may not
+	// have been for the bot (Request.Unsure), and the model took it for
+	// one that was not, or a cap kept it from the model. Text is then
+	// empty.
+	Pass bool
 	// Report says what making it took; nil when nothing is known.
 	Report *Report
 	// Trace is all that went into it, for whoever keeps traces: the
