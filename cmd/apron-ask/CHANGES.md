@@ -19,6 +19,7 @@ heading that is the version's tag, and a few short lines. Newest first.
 - There I read what was said in the room just before, so "Bot, what do you
   think?" is about what you were discussing, and I say nothing after a
   remark such as "that's good news".
+- I answer from a newer copy of apron-tui's docs and code.
 
 ## v0.1.5
 
