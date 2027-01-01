@@ -57,6 +57,14 @@ ask = "Which tests cover the 20 MiB cap on a preview fetch?"
 must = ['_test\.go']
 cite = ["tui-code/preview/"]
 
+# A command is first one typed in the chat: the answer does not open with
+# what the program's command line lacks.
+[[case]]
+ask = "What is the command to view the tui's log?"
+must = ['/log']
+must_not = ["^\\W*there(’s|'s| is) no\\b"]
+max_calls = 2
+
 # A follow-up builds on the earlier answer, and does not disown it.
 [[case]]
 ask = "What limits does apron-tui put on a picture preview?"
