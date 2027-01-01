@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // tree makes a folder to read, with a secret beside it that nothing may
@@ -212,6 +213,11 @@ func TestCommits(t *testing.T) {
 		"repo/.git/modules/sub/HEAD": strings.Repeat("cd34", 10) + "\n",
 		"repo/sub/B.md":              "b\n",
 		"plain/C.md":                 "c\n",
+		// When the commits were made: the first as the image's build
+		// writes it, the second about a commit that is no longer the one
+		// checked out.
+		"repo/.git/" + DateFile:             hash + " 2026-12-31T03:40:50-08:00\n",
+		"repo/.git/modules/sub/" + DateFile: strings.Repeat("ef56", 10) + " 2026-12-01T00:00:00Z\n",
 	} {
 		full := filepath.Join(base, name)
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -233,6 +239,70 @@ func TestCommits(t *testing.T) {
 	got := s.Commits()
 	if got[0].Commit != "ab12ab12ab12" || got[1].Commit != "cd34cd34cd34" || got[2].Commit != "" {
 		t.Errorf("Commits = %+v", got)
+	}
+	if want := time.Date(2026, 12, 31, 11, 40, 50, 0, time.UTC); !got[0].Date.Equal(want) {
+		t.Errorf("the date of the first = %v, want %v", got[0].Date, want)
+	}
+	if !got[1].Date.IsZero() || !got[2].Date.IsZero() {
+		t.Errorf("a date for a commit the repository does not say it of: %+v", got)
+	}
+}
+
+func TestTopOnlyReadsNoDirectory(t *testing.T) {
+	base := t.TempDir()
+	for name, content := range map[string]string{
+		"HISTORY.md":      "# History\n\n## Week of 2026-12-28\n\nPictures load by themselves.\n",
+		"README.md":       "# The project\n",
+		"NOTES.md":        "not among the patterns\n",
+		"docs/HISTORY.md": "# Another history\n\nPictures, again.\n",
+		"docs/deep/X.md":  "x\n",
+	} {
+		full := filepath.Join(base, name)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := Open([]Folder{{Name: "top", Path: base, Patterns: []string{"HISTORY.md", "README.md"}, TopOnly: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := t.Context()
+
+	if got, err := s.Read("top/HISTORY.md", 1, 0); err != nil || !strings.Contains(got, "Week of 2026-12-28") {
+		t.Errorf("Read of a file at the top = %q, %v", got, err)
+	}
+	for _, name := range []string{"top/docs/HISTORY.md", "top/docs/deep/X.md", "top/NOTES.md"} {
+		if got, err := s.Read(name, 1, 0); err == nil {
+			t.Errorf("Read(%s) = %q, want it refused", name, got)
+		} else if _, refused := Refused(err); !refused {
+			t.Errorf("Read(%s) failed with %v, want a refusal", name, err)
+		}
+	}
+	list, err := s.List("top", false)
+	if err != nil || !strings.Contains(list, "top/HISTORY.md") || !strings.Contains(list, "top/README.md") ||
+		strings.Contains(list, "docs") || strings.Contains(list, "NOTES") {
+		t.Errorf("List = %q, %v", list, err)
+	}
+	if got, err := s.List("top/docs", false); err == nil {
+		t.Errorf("List of a directory = %q, want it refused", got)
+	}
+	found, err := s.Search(ctx, "pictures", "", false, false)
+	if err != nil || !strings.Contains(found, "top/HISTORY.md:5:") || strings.Contains(found, "docs/") {
+		t.Errorf("Search = %q, %v", found, err)
+	}
+	if got, err := s.Search(ctx, "pictures", "top/docs", false, false); err == nil {
+		t.Errorf("Search in a directory = %q, want it refused", got)
+	}
+	outline := s.Outline(ctx)
+	if !strings.Contains(outline, "top/HISTORY.md") || !strings.Contains(outline, "3 ## Week of 2026-12-28") || strings.Contains(outline, "docs") {
+		t.Errorf("Outline = %q", outline)
+	}
+	if cites := s.Citations("see top/HISTORY.md:3 and top/docs/HISTORY.md:1"); len(cites) != 2 || !cites[0].OK || cites[1].OK {
+		t.Errorf("Citations = %+v", cites)
 	}
 }
 
