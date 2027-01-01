@@ -29,3 +29,23 @@ review: any member of a server can add the bot to a room.
 
 **Not wanted.** Answering a mention in another room: the bot would have to
 join that room and receive everything said there.
+
+## A debug room beside a private ask room
+
+Found 2026-12-31, on the first run against a server where the ask room had
+to be private.
+
+**Today.** In a private ask room the bot makes no debug room, and takes one
+only by its room_id (`debug_room`), which means a configuration file of
+one's own: the container's has none, and no environment variable sets it.
+The traces hold the same, and more.
+
+**Why not by its title.** Anyone who can add the bot to a room can give
+that room the title, and would then get what the people in the private room
+asked about.
+
+**What it would take.**
+
+- `APRON_ASK_DEBUG_ROOM` beside `APRON_ASK_ROOM`, for a container.
+- Taking the room up when the bot is added to it while it runs. Today it
+  leaves a room it is added to, so the bot is stopped, added, and started.

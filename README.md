@@ -91,6 +91,8 @@ deploy/bump.sh         # moves deploy/sources.env to the newest docs and code
 ```
 
 Newer docs and code come with a new version: bump, commit, tag, build. The
+bot knows its version and the commits it answers from, and says in its room
+when a new version starts, with what `cmd/apron-ask/CHANGES.md` says is new. The
 image runs as a user that is not root, on a read-only root filesystem, with a
 volume at `/var/lib/apron-ask` for its state; the `Dockerfile` has the
 command.

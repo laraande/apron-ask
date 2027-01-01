@@ -8,30 +8,75 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Commit is the git commit a folder is at.
 type Commit struct {
-	Name   string
+	Name string
+	// Commit is the start of the commit's name, "" for a folder that is
+	// in no repository.
 	Commit string
+	// Date is when the commit was made, and the zero time where the
+	// repository does not say (see DateFile).
+	Date time.Time
 }
 
-// Commits returns the git commit each folder is at, "" for one that is in
-// no repository. It reads the repository's files, and runs nothing.
+// DateFile is a file in a repository's git directory that says when the
+// commit it has checked out was made: the commit's whole name, a space,
+// and the time as RFC 3339, as `git log -1 --format="%H %cI"` prints them.
+// Git keeps that date in its objects, which take a reader of its packs;
+// whoever prepares the folders writes this file instead, as the build of
+// the image does, and the bot, which runs no program, reads it.
+const DateFile = "apron-ask-commit-date"
+
+// Commits returns the git commit each folder is at. It reads the
+// repository's files, and runs nothing.
 func (s *Set) Commits() []Commit {
 	var out []Commit
 	for _, f := range s.folders {
-		out = append(out, Commit{Name: f.Name, Commit: gitHead(f.Path)})
+		hash, date := gitHead(f.Path)
+		out = append(out, Commit{Name: f.Name, Commit: short(hash), Date: date})
 	}
 	return out
 }
 
-// gitHead returns the start of the commit that the repository holding dir
-// has checked out.
-func gitHead(dir string) string {
+// Describe says which commits the folders are at, a line for each commit:
+// the folders at it, which are those of one repository, its name, and
+// when it was made where that is known, as in
+// "tui-docs, tui-code: commit 2e137d96710a, made 2026-12-31 11:40 UTC".
+// A folder in no repository has no line.
+func Describe(commits []Commit) []string {
+	var order []string
+	names := map[string][]string{}
+	dates := map[string]time.Time{}
+	for _, c := range commits {
+		if c.Commit == "" {
+			continue
+		}
+		if _, ok := names[c.Commit]; !ok {
+			order = append(order, c.Commit)
+			dates[c.Commit] = c.Date
+		}
+		names[c.Commit] = append(names[c.Commit], c.Name)
+	}
+	var lines []string
+	for _, commit := range order {
+		line := strings.Join(names[commit], ", ") + ": commit " + commit
+		if date := dates[commit]; !date.IsZero() {
+			line += ", made " + date.UTC().Format("2006-01-02 15:04 UTC")
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// gitHead returns the commit that the repository holding dir has checked
+// out, and when it was made where the repository says.
+func gitHead(dir string) (string, time.Time) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
-		return ""
+		return "", time.Time{}
 	}
 	for {
 		git := filepath.Join(dir, ".git")
@@ -41,23 +86,42 @@ func gitHead(dir string) string {
 				raw, err := os.ReadFile(git)
 				target, ok := strings.CutPrefix(strings.TrimSpace(string(raw)), "gitdir: ")
 				if err != nil || !ok {
-					return ""
+					return "", time.Time{}
 				}
 				if !filepath.IsAbs(target) {
 					target = filepath.Join(dir, target)
 				}
 				git = target
 			}
-			return headOf(git)
+			hash := headOf(git)
+			return hash, dateOf(git, hash)
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return ""
+			return "", time.Time{}
 		}
 		dir = parent
 	}
 }
 
+// dateOf returns when the commit was made, as the DateFile of the git
+// directory says, and the zero time when the file is not there or is
+// about another commit.
+func dateOf(git, hash string) time.Time {
+	raw, err := os.ReadFile(filepath.Join(git, DateFile))
+	if err != nil || hash == "" {
+		return time.Time{}
+	}
+	of, when, _ := strings.Cut(strings.TrimSpace(string(raw)), " ")
+	date, err := time.Parse(time.RFC3339, when)
+	if of != hash || err != nil {
+		return time.Time{}
+	}
+	return date.UTC()
+}
+
+// headOf returns the whole name of the commit a git directory has checked
+// out, or "".
 func headOf(git string) string {
 	raw, err := os.ReadFile(filepath.Join(git, "HEAD"))
 	if err != nil {
@@ -66,7 +130,7 @@ func headOf(git string) string {
 	head := strings.TrimSpace(string(raw))
 	ref, isRef := strings.CutPrefix(head, "ref: ")
 	if !isRef {
-		return short(head)
+		return whole(head)
 	}
 	dirs := []string{git}
 	if common, err := os.ReadFile(filepath.Join(git, "commondir")); err == nil {
@@ -78,7 +142,7 @@ func headOf(git string) string {
 	}
 	for _, d := range dirs {
 		if raw, err := os.ReadFile(filepath.Join(d, filepath.FromSlash(ref))); err == nil {
-			return short(strings.TrimSpace(string(raw)))
+			return whole(strings.TrimSpace(string(raw)))
 		}
 	}
 	for _, d := range dirs {
@@ -88,7 +152,7 @@ func headOf(git string) string {
 		}
 		for line := range strings.SplitSeq(string(packed), "\n") {
 			if hash, name, ok := strings.Cut(line, " "); ok && name == ref {
-				return short(hash)
+				return whole(hash)
 			}
 		}
 	}
@@ -97,8 +161,17 @@ func headOf(git string) string {
 
 var commit = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 
-func short(hash string) string {
+// whole returns hash when it is the name of a commit, and "" otherwise.
+func whole(hash string) string {
 	if !commit.MatchString(hash) {
+		return ""
+	}
+	return hash
+}
+
+// short returns the start of a commit's name, by which it is shown.
+func short(hash string) string {
+	if whole(hash) == "" {
 		return ""
 	}
 	return hash[:12]

@@ -156,6 +156,13 @@ The settings are environment variables, listed at the top of
 APRON_ASK_ALLOW=user_1,user_2`. With no `APRON_URL`, everything talks to the
 server on this machine.
 
+With `APRON_URL` set, the container is for another server, and `make start`
+takes none of its local defaults: it asks for `APRON_ASK_ROOM`,
+`APRON_ASK_ALLOW`, and a container name and a volume of that server's own,
+`APRON_ASK_NAME` and `APRON_ASK_VOLUME`. Each server gets its own container
+and its own state; `make logs`, `make ctrace` and `make stop` take the same
+two names.
+
 ## What it keeps
 
 Everything is in `~/.local/state/apron-ask` (`state_dir`), in files and
@@ -164,7 +171,7 @@ folders only you can read:
 | File | What is in it |
 | --- | --- |
 | `cursor` | How far in the room it has read. |
-| `sessions.json` | The open threads, the closed ones, and what was last answered. |
+| `sessions.json` | The open threads, the closed ones, what was last answered, and the version that last announced itself. |
 | `spend.json` | The day's tokens and dollars, for the daily limit. |
 | `traces/` | One file per answer for 14 days (`trace_days`): the question, the excerpts the model read, the answer. |
 
@@ -261,16 +268,35 @@ docker run --rm --read-only \
   link to its report in the debug room: time, cost, tokens, and what was
   looked up. The trace has more: the text of what the model read.
 
+### What an image is
+
 **One version of apron-ask is one image.** The docs and code in it are the
 commits in `deploy/sources.env`, and the base images are pinned by digest, so
 building a version again gives the same image. To answer from newer docs:
 
 ```sh
 deploy/bump.sh      # moves deploy/sources.env to the heads of the main branches
+$EDITOR cmd/apron-ask/CHANGES.md    # a part headed "## v0.2.0": what is new, for the people who ask
 git commit -am "build: newer docs and code"
 git tag v0.2.0
 deploy/build.sh     # apron-ask:v0.2.0
 ```
+
+The image knows what it is, and so does the bot:
+
+```sh
+docker run --rm --read-only -e APRON_ASK_ROOM=ask -e APRON_ASK_ALLOW=user_1 \
+  apron-ask:v0.2.0 version      # the version, and each folder's commit and its date
+```
+
+- The same is at the start of every prompt, so the bot can say which version
+  it is and how old its copy of the docs and code is. It has no list of
+  commits or pull requests: what changed is what the files say, such as
+  apron-tui's `HISTORY.md`.
+- The first time a version with a tag runs in a room, the bot posts there
+  that it does, with that version's part of `cmd/apron-ask/CHANGES.md` and
+  the commits it answers from. A restart of the same version posts nothing,
+  and neither does a build with no tag, such as `apron-ask:dev`.
 
 The image answers about the Apron projects. For other docs, change the
 repositories in `deploy/sources.env` and the folders in
@@ -284,7 +310,7 @@ Ask whoever runs it for:
   room and its threads, and a token for it. Ask how long the token lasts
   (aprond's last 30 days by default) and how it is renewed.
 - **The room**, and whether the bot may start the debug room beside it. Set
-  `debug_room = ""` if not.
+  `debug_room = ""` if not. In a private room it starts none (see below).
 - **Their agreement** that what is asked in that room goes to Anthropic's
   API.
 - **How they would switch it off**: revoking the token does.
@@ -297,4 +323,6 @@ Ask whoever runs it for:
 | `the server shows the bot no room with the id or title "ask"` | Make the room, or set `room` to the right one. In a private room, invite the bot's account first. |
 | `N rooms have the id or title "ask"` | Set `room` to the room_id. |
 | `config: room is not set` | Set `room`, or `APRON_ASK_ROOM`. |
+| `no debug room: the ask room is private…` | Nothing is wrong: the bot answers, and `make ctrace` shows what each answer took. A private room the bot made could be entered by nobody else, so it makes none. To have one, make a private room, add the bot, and set `debug_room` to its room_id. |
+| It runs, and someone gets no answer | The line `ready` says how many people it answers (`allowed=`), and `not answering someone who is not on the allowlist` names, once, each person it passed over. Add their user_id to `allow`, or to `APRON_ASK_ALLOW` with commas between. |
 | A sign-in that is refused | The token is wrong or has expired. On a local aprond, a restart writes a new one to the token file. |

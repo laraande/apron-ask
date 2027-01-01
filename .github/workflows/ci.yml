@@ -73,6 +73,14 @@ jobs:
           out=$(docker run --rm --read-only -e APRON_ASK_ROOM=ask -e APRON_ASK_ALLOW=someone apron-ask:ci trace)
           echo "$out"
           test "$out" = "There are no traces yet."
+      - name: it knows which commits it answers from, and when they were made
+        run: |
+          out=$(docker run --rm --read-only -e APRON_ASK_ROOM=ask -e APRON_ASK_ALLOW=someone apron-ask:ci version)
+          echo "$out"
+          . deploy/sources.env
+          echo "$out" | grep -Eq "tui-docs.*: commit $(echo "$TUI_REF" | cut -c1-12), made 20[0-9-]+ [0-9:]+ UTC"
+          echo "$out" | grep -Eq "server: commit $(echo "$SERVER_REF" | cut -c1-12), made 20[0-9-]+ [0-9:]+ UTC"
+          echo "$out" | grep -Eq "protocol: commit [0-9a-f]{12}, made 20"
       - name: it does not start without what it needs
         run: |
           # No key for the model's API. It gets this far only after it has

@@ -27,6 +27,10 @@ type Messenger interface {
 
 // Config is how Claude answers.
 type Config struct {
+	// Version is the version of apron-ask that answers, as its build
+	// names it, such as v0.2.0; empty or "dev" for a build with no name.
+	// The prompt says it, so that the bot can.
+	Version string
 	// Model is the model's id, and Effort how hard it thinks.
 	Model  string
 	Effort string
@@ -76,6 +80,7 @@ How to answer:
 - Answer from the sources: the pinned files below, and what the tools list_files, search and read_file return. The outline below says what is where, with the line each heading is on, so read a section by its lines. Look things up before you answer; do not answer from memory of other software.
 - Say where an answer comes from, as path:line, such as tui-docs/KEYS.md:42. One or two references are enough. Write every reference with its whole path from the folder name, also the second time you name a file: tui-code/ui/app.go:10, never app.go:10. Give a line only when you read it in this turn or it is in the pinned files or the outline.
 - When the sources do not answer the question, say so plainly, and say what you did find. Do not guess.
+- The section "What you are" below says which version of apron-ask you are, and which commit each folder of the sources is at. Answer a question about your version, or about how current your information is, from it. When someone asks about something recent and you do not find it, say so, and say what your copy of the sources is from: the thing may be newer than your copy.
 - Be brief: the answer is read in a terminal chat client. Lead with the answer. Aim for under 15 lines, and never over 25. Use short markdown: plain paragraphs, a short list, code in backticks. No headings, no tables, no images, and no links to web addresses.
 - A question gets a limited number of requests. Look up what the answer needs, several things in one request where you can, and then answer. When a note from apron-ask says that a request is the last one, you have no tools left: answer from what you have read, and say what you did not get to.
 - Earlier turns of the conversation, when there are any, come before the question. Answer the last message. It usually continues them: read what it leaves out, such as "there", "that error" or "to see", against the earlier turns, and answer what the asker is after across them. When the last message is about something else, answer it alone.
@@ -163,10 +168,12 @@ func (c *Claude) Prefix(ctx context.Context) string {
 	c.built = c.now()
 	if stamp := c.src.Stamp(ctx); stamp != c.stamp || c.prefix == "" {
 		c.stamp = stamp
-		c.prefix = "# The sources\n\nPaths are <folder>/<path in the folder>. A number before a heading is the line it is on.\n\n" +
+		commits := c.src.Commits()
+		c.prefix = about(c.cfg.Version, commits) +
+			"# The sources\n\nPaths are <folder>/<path in the folder>. A number before a heading is the line it is on.\n\n" +
 			c.src.Outline(ctx) + "# Pinned files\n\nThese are whole, each line after its number.\n\n" + c.src.Pinned()
 		c.version = trace.Version{Model: c.cfg.Model, Effort: c.cfg.Effort, Prompt: trace.Hash(rules + "\n\n" + c.prefix)}
-		for _, commit := range c.src.Commits() {
+		for _, commit := range commits {
 			c.version.Sources = append(c.version.Sources, trace.Source{Name: commit.Name, Commit: commit.Commit})
 		}
 	}
@@ -174,6 +181,32 @@ func (c *Claude) Prefix(ctx context.Context) string {
 		c.cfg.OnPrompt(c.version.Prompt, rules+"\n\n"+c.prefix)
 	}
 	return c.prefix
+}
+
+// about says, at the start of the prefix, what the bot is and how old
+// what it reads is: its version, and the commit each folder is at, with
+// when that commit was made where the repository says. All of it is the
+// bot's own: a version from its build, folder names from its
+// configuration, and commits and dates whose form it has checked.
+func about(version string, commits []sources.Commit) string {
+	var out strings.Builder
+	out.WriteString("# What you are\n\n")
+	if version == "" || version == "dev" {
+		out.WriteString("You are a build of apron-ask that has no version number.")
+	} else {
+		fmt.Fprintf(&out, "You are apron-ask %s.", version)
+	}
+	lines := sources.Describe(commits)
+	if len(lines) == 0 {
+		out.WriteString(" The folders you read are in no repository, so nothing says how old they are.\n\n")
+		return out.String()
+	}
+	out.WriteString(" The folders you read hold the projects as they were at the commits below. You know of nothing that changed after them, and you have no list of commits or pull requests: only what the files say.\n\n")
+	for _, line := range lines {
+		out.WriteString("- " + line + "\n")
+	}
+	out.WriteString("\n")
+	return out.String()
 }
 
 // Version says what the answers are made with now.

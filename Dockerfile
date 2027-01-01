@@ -27,17 +27,23 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
-RUN CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /out/apron-ask ./cmd/apron-ask
+# The version the bot says it is: deploy/build.sh gives the tag it builds.
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -X main.version=${VERSION}" -o /out/apron-ask ./cmd/apron-ask
 # The state folder, from which a volume mounted over it takes its owner.
 RUN mkdir /out/state
 
 # The sources, each at the commit deploy/sources.env names: a branch would
-# make two builds of one version differ.
+# make two builds of one version differ. Beside each commit goes when it
+# was made, in its git directory and that of each submodule, for the bot to
+# say how old what it reads is: it runs no git, and reads that file
+# (sources.DateFile).
 FROM go AS sources
 WORKDIR /srv/sources
 COPY deploy/sources.env /tmp/sources.env
 RUN set -eu; \
     . /tmp/sources.env; \
+    dated='git log -1 --format="%H %cI" > "$(git rev-parse --absolute-git-dir)/apron-ask-commit-date"'; \
     fetch() { \
         echo "$3" | grep -Eq '^[0-9a-f]{40}$' || { echo "$1: \"$3\" is not a commit: give the 40 characters of one" >&2; exit 1; }; \
         git init -q "$1"; \
@@ -45,7 +51,8 @@ RUN set -eu; \
         git -C "$1" fetch -q --depth 1 origin "$3"; \
         git -C "$1" checkout -q --detach FETCH_HEAD; \
         git -C "$1" submodule update -q --init --depth 1; \
-        echo "$1 at $(git -C "$1" rev-parse HEAD)"; \
+        (cd "$1" && sh -c "$dated" && git submodule --quiet foreach "$dated"); \
+        echo "$1 at $(cat "$1/.git/apron-ask-commit-date")"; \
     }; \
     fetch apron-tui "$TUI_REPO" "${TUI_REF:-}"; \
     fetch apron-server-go "$SERVER_REPO" "${SERVER_REF:-}"

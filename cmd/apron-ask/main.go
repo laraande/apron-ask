@@ -2,6 +2,7 @@
 // and code in an Apron chat room.
 //
 //	APRON_URL=ws://127.0.0.1:8080/ws APRON_TOKEN_FILE=~/.config/apron-ask/bot.token apron-ask
+//	apron-ask version   # which version this is, and which commits it answers from
 //	apron-ask tokens    # how large the fixed part of every prompt is
 //	apron-ask trace     # what went into the recent answers, or into one
 //	apron-ask eval      # ask the questions of eval/apron.toml and check the answers
@@ -15,12 +16,14 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"flag"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -42,6 +45,52 @@ import (
 // would not have it, so that a supervisor that starts it again does not
 // do so in a tight loop.
 const refusedWait = 30 * time.Second
+
+// version is the version of apron-ask, which the build of the image sets
+// to the tag it is built from (deploy/build.sh); a build by hand has none.
+var version = "dev"
+
+// changes is what is new in each version, for the people who ask the bot:
+// the first time a version runs in a room, the bot posts its part there.
+//
+//go:embed CHANGES.md
+var changes string
+
+// release matches the version of a build from a tag, such as v0.3.0. A
+// build from a commit with no tag is named after the commit, and is not
+// one to announce.
+var release = regexp.MustCompile(`^v[0-9]`)
+
+// newsOf returns what changes says is new in a version: what is under the
+// heading "## <version>", up to the next heading of that level.
+func newsOf(changes, version string) string {
+	var news []string
+	in := false
+	for line := range strings.SplitSeq(changes, "\n") {
+		if heading, ok := strings.CutPrefix(line, "## "); ok {
+			in = strings.TrimSpace(heading) == version
+			continue
+		}
+		if in {
+			news = append(news, line)
+		}
+	}
+	return strings.TrimSpace(strings.Join(news, "\n"))
+}
+
+// announcement is what the bot says under its version the first time that
+// version runs in a room: what is new in it, and which commits of the
+// docs and code it answers from.
+func announcement(src *sources.Set) string {
+	news := newsOf(changes, version)
+	if src == nil {
+		return news
+	}
+	if lines := sources.Describe(src.Commits()); len(lines) > 0 {
+		news += "\n\nMy copy of the docs and code:\n\n- " + strings.Join(lines, "\n- ")
+	}
+	return strings.TrimSpace(news)
+}
 
 func main() {
 	os.Exit(run())
@@ -77,6 +126,7 @@ func run() int {
 
 	// The answers are canned until the configuration names what to read.
 	var answerer answer.Answerer = answer.Canned{}
+	news := announcement(nil)
 	if len(cfg.Sources) > 0 {
 		src, err := sources.Open(cfg.Sources)
 		if err != nil {
@@ -84,6 +134,11 @@ func run() int {
 			return 2
 		}
 		defer src.Close()
+		if flag.Arg(0) == "version" {
+			return showVersion(src)
+		}
+		cfg.Answer.Version = version
+		news = announcement(src)
 		if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
 			log.Error("making the state folder", "error", err.Error())
 			return 2
@@ -120,9 +175,12 @@ func run() int {
 		if flag.Arg(0) == "eval" {
 			return evaluate(ctx, claude, flag.Args()[1:])
 		}
-		log.Info("answering with a model", "model", cfg.Answer.Model, "effort", cfg.Answer.Effort, "folders", len(cfg.Sources),
+		log.Info("answering with a model", "version", version, "model", cfg.Answer.Model, "effort", cfg.Answer.Effort, "folders", len(cfg.Sources),
 			"max_question_usd", cfg.Answer.MaxQuestionUSD, "max_day_usd", cfg.MaxDayUSD, "spent_today_usd", fmt.Sprintf("%.4f", spend.Today()))
 	} else {
+		if flag.Arg(0) == "version" {
+			return showVersion(nil)
+		}
 		if flag.Arg(0) == "tokens" || flag.Arg(0) == "eval" {
 			log.Error("the configuration names no [[source]], so there is no model to ask")
 			return 2
@@ -142,7 +200,13 @@ func run() int {
 	dial := func(ctx context.Context, onFrame func(apron.Frame)) (apron.Conn, error) {
 		return client.Dial(ctx, cfg.URL, auth, client.OnFrame(onFrame))
 	}
+	announced := ""
+	if release.MatchString(version) {
+		announced = version
+	}
 	service, err := chat.Start(ctx, dial, chat.Options{
+		Version:        announced,
+		News:           news,
 		Room:           cfg.Room,
 		Allow:          cfg.Allow,
 		StateDir:       cfg.StateDir,
@@ -252,6 +316,20 @@ func showTrace(traces *trace.Store, args []string) int {
 	}
 	trace.Format(os.Stdout, record, full)
 	fmt.Printf("\nThe fixed part of its prompt: %s\n", traces.PromptPath(record.Version.Prompt))
+	return 0
+}
+
+// showVersion prints which version of apron-ask this is, and the commit
+// each folder it answers from is at, with when the commit was made where
+// the folder's repository says. It is what the prompt tells the model.
+func showVersion(src *sources.Set) int {
+	fmt.Printf("apron-ask %s\n", version)
+	if src == nil {
+		return 0
+	}
+	for _, line := range sources.Describe(src.Commits()) {
+		fmt.Println("  " + line)
+	}
 	return 0
 }
 

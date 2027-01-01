@@ -453,3 +453,41 @@ func TestFollowUpIsToldItsEarlierReferencesWereRead(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptSaysWhatTheBotIs(t *testing.T) {
+	made := time.Date(2026, 12, 31, 11, 40, 50, 0, time.UTC)
+	got := about("v0.2.0", []sources.Commit{
+		{Name: "tui-docs", Commit: "2e137d96710a", Date: made},
+		{Name: "tui-code", Commit: "2e137d96710a", Date: made},
+		{Name: "server", Commit: "996b061321c8"},
+		{Name: "notes"},
+	})
+	for _, want := range []string{
+		"You are apron-ask v0.2.0.",
+		"- tui-docs, tui-code: commit 2e137d96710a, made 2026-12-31 11:40 UTC\n",
+		"- server: commit 996b061321c8\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("about = %q, want it to hold %q", got, want)
+		}
+	}
+	if strings.Contains(got, "notes") {
+		t.Errorf("about names a folder that is at no commit: %q", got)
+	}
+	for _, version := range []string{"", "dev"} {
+		if got := about(version, []sources.Commit{{Name: "notes"}}); !strings.Contains(got, "no version number") || !strings.Contains(got, "no repository") {
+			t.Errorf("about(%q) of folders in no repository = %q", version, got)
+		}
+	}
+
+	// It starts the part of the prompt that is read from the cache, and
+	// the rules say what it is for.
+	b := newBench(t, Config{Version: "v0.2.0"})
+	system := b.claude.System(t.Context())
+	if !strings.HasPrefix(system[1].Text, "# What you are\n\nYou are apron-ask v0.2.0.") || !strings.Contains(system[1].Text, "# The sources") {
+		t.Errorf("the prefix starts %q", system[1].Text[:min(len(system[1].Text), 200)])
+	}
+	if !strings.Contains(system[0].Text, `The section "What you are" below`) {
+		t.Error("the rules do not say what the section is for")
+	}
+}

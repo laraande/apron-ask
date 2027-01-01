@@ -35,7 +35,8 @@ the owner's yes first, whatever else it improves.
 - **One version is one image, and a published image does not change.** The
   docs and code it answers from are the commits in `deploy/sources.env`, and
   the base images are pinned by digest. Newer sources come with a new
-  version: `make bump`, commit, tag, build.
+  version: `make bump`, a part for it in `cmd/apron-ask/CHANGES.md`, commit,
+  tag, build.
 
 ## Other repos
 
@@ -89,7 +90,7 @@ environment alone, and nothing that deletes. `deploy/build.sh` and
 
 | Path | What it holds |
 | --- | --- |
-| `cmd/apron-ask` | Flags, the environment, and the `tokens`, `trace` and `eval` commands |
+| `cmd/apron-ask` | Flags, the environment, the `version`, `tokens`, `trace` and `eval` commands, and `CHANGES.md`, which the bot posts from when a new version starts |
 | `internal/config` | The TOML configuration and its checks |
 | `internal/chat` | The bot in the room: questions, threads, catching up, the debug room, its state files |
 | `internal/sources` | The folders the bot may read, their outline, and list, search and read |

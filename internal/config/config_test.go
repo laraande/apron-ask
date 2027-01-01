@@ -80,9 +80,11 @@ func TestLoadRefuses(t *testing.T) {
 
 func TestLoadSourcesAndCaps(t *testing.T) {
 	project := t.TempDir()
+	repo := t.TempDir()
 	state := t.TempDir()
 	body := "room = \"ask\"\nallow = [\"lars\"]\nstate_dir = \"" + state + "\"\nmax_day_usd = 2.5\nlink_hosts = [\"apron.chat\"]\n" +
-		"[[source]]\nname = \"docs\"\npath = \"" + project + "\"\npatterns = [\"*.md\"]\npin = [\"KEYS.md\"]\n"
+		"[[source]]\nname = \"docs\"\npath = \"" + project + "\"\npatterns = [\"*.md\"]\npin = [\"KEYS.md\"]\n" +
+		"[[source]]\nname = \"top\"\npath = \"" + repo + "\"\npatterns = [\"HISTORY.md\"]\ntop_only = true\n"
 	c, err := Load(write(t, "config.toml", body, 0o600), env(nil))
 	if err != nil {
 		t.Fatal(err)
@@ -90,8 +92,11 @@ func TestLoadSourcesAndCaps(t *testing.T) {
 	if c.Answer.Model != DefaultModel || c.Answer.Effort != "low" || c.Answer.MaxQuestionUSD != 0.05 || c.MaxDayUSD != 2.5 || c.Answer.Price.LongAbove != 100_000 {
 		t.Errorf("answer config = %+v, day %v", c.Answer, c.MaxDayUSD)
 	}
-	if len(c.Sources) != 1 || c.Sources[0].Name != "docs" || c.Sources[0].Pin[0] != "KEYS.md" {
+	if len(c.Sources) != 2 || c.Sources[0].Name != "docs" || c.Sources[0].Pin[0] != "KEYS.md" || c.Sources[0].TopOnly {
 		t.Errorf("sources = %+v", c.Sources)
+	}
+	if top := c.Sources[1]; top.Name != "top" || !top.TopOnly {
+		t.Errorf("the top_only source = %+v", top)
 	}
 	if err := c.Connection(); err == nil || !strings.Contains(err.Error(), "APRON_URL") {
 		t.Errorf("Connection() = %v, want the missing address", err)

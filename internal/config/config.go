@@ -93,6 +93,7 @@ type file struct {
 		Patterns []string `toml:"patterns"`
 		Tests    []string `toml:"tests"`
 		Pin      []string `toml:"pin"`
+		TopOnly  bool     `toml:"top_only"`
 	} `toml:"source"`
 }
 
@@ -227,7 +228,7 @@ func Load(path string, getenv func(string) string) (Config, error) {
 	}
 
 	for _, src := range f.Sources {
-		folder := sources.Folder{Name: src.Name, Path: expand(src.Path, home), Patterns: src.Patterns, Tests: src.Tests, Pin: src.Pin}
+		folder := sources.Folder{Name: src.Name, Path: expand(src.Path, home), Patterns: src.Patterns, Tests: src.Tests, Pin: src.Pin, TopOnly: src.TopOnly}
 		if err := checkFolder(folder, home, c.StateDir, path); err != nil {
 			return Config{}, err
 		}

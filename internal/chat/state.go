@@ -43,6 +43,9 @@ type saved struct {
 	// Ended are the threads whose sessions the bot ended, the newest
 	// last: it does not take those up again.
 	Ended []string `json:"ended,omitempty"`
+	// Version is the version of the bot that last said in the ask room
+	// that it runs there: "" when none has.
+	Version string `json:"version,omitempty"`
 }
 
 // store keeps the bot's state in a file. Its methods are safe for
@@ -146,6 +149,21 @@ func (s *store) setAskAnswered(id int64) error {
 		return nil
 	}
 	s.saved.AskAnswered = id
+	return s.saveLocked()
+}
+
+// version returns the version of the bot that last announced itself.
+func (s *store) version() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.saved.Version
+}
+
+// setVersion saves the version of the bot that announced itself.
+func (s *store) setVersion(version string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.saved.Version = version
 	return s.saveLocked()
 }
 

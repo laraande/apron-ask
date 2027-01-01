@@ -46,23 +46,35 @@ func link(text, roomID string, messageID int64) string {
 	return fmt.Sprintf("[%s](apron:?room=%s&message=%d)", text, roomID, messageID)
 }
 
-// openDebug finds the debug room, or makes it, as visible as the ask
-// room is, and joins it. On a server that lets the bot make no room, the
-// bot runs without one.
+// openDebug finds the debug room and joins it. Where the ask room is
+// public, the room is found by its room_id or its title, and made when
+// there is none; on a server that lets the bot make no room, the bot runs
+// without one.
+//
+// Where the ask room is private, the bot makes none: a private room of
+// its own is one nobody else could enter, since it adds no one. It takes
+// no room by its title either, which anyone who can add the bot to a room
+// can give one, and would then be told what the people in the ask room
+// asked about. It takes only the room whose room_id it was given, which
+// whoever runs the bot made and added it to.
 func (s *Service) openDebug(ctx context.Context, rooms apron.RoomListResult, ask apron.RoomView) {
 	name := s.options.DebugRoom
 	if name == "" {
 		return
 	}
 	for _, r := range slices.Concat(rooms.Joined, rooms.NotJoined) {
-		if r.RoomID == name || !r.IsThread() && strings.EqualFold(r.Title, name) {
+		if r.RoomID == name || !ask.Private && !r.IsThread() && strings.EqualFold(r.Title, name) {
 			s.debug = r.RoomID
 		}
+	}
+	if s.debug == "" && ask.Private {
+		s.log.Warn("no debug room: the ask room is private, so the bot makes none, which nobody else could enter; the traces hold the same, and debug_room may be the room_id of a private room the bot was added to")
+		return
 	}
 	if s.debug == "" {
 		var made apron.RoomSetResult
 		err := s.call(ctx, "", "room_set", roomSet{
-			Title: name, Private: ask.Private,
+			Title:       name,
 			Description: "What each answer of the bot took: time, requests, tokens, cost, and what it looked up.",
 		}, &made)
 		if err != nil || made.RoomID == "" {

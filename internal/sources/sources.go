@@ -57,6 +57,10 @@ type Folder struct {
 	// Pin are files, by their path in the folder, that go whole into
 	// every prompt.
 	Pin []string
+	// TopOnly leaves out everything in the folder's directories: only the
+	// files at its top are read. It is for a few files beside folders that
+	// are not to be read, or are read under another name.
+	TopOnly bool
 }
 
 // Set is the folders the bot may read.
@@ -153,7 +157,7 @@ func hidden(rel string) bool {
 
 // allowed reports whether the folder's patterns take a file of this name.
 func (f *folder) allowed(rel string) bool {
-	if hidden(rel) {
+	if hidden(rel) || f.TopOnly && strings.Contains(rel, "/") {
 		return false
 	}
 	base := path.Base(rel)
@@ -172,6 +176,11 @@ func (f *folder) test(rel string) bool {
 	})
 }
 
+// topOnly says that a folder has nothing to read in its directories.
+func topOnly(name string) string {
+	return "only the files at the top of the folder " + name + " can be read"
+}
+
 // testsNote says that test files were left out, and how to get them.
 func testsNote(left int) string {
 	if left == 0 {
@@ -185,7 +194,11 @@ func testsNote(left int) string {
 // a regular file, not a link, of text, and not too large.
 func (f *folder) read(rel string) ([]byte, error) {
 	if !f.allowed(rel) {
-		return nil, errRefused("that file is not one I can read: only " + strings.Join(f.Patterns, ", ") + " files outside hidden folders")
+		where := " files outside hidden folders"
+		if f.TopOnly {
+			where = " at the top of the folder " + f.Name
+		}
+		return nil, errRefused("that file is not one I can read: only " + strings.Join(f.Patterns, ", ") + where)
 	}
 	info, err := f.root.Lstat(rel)
 	switch {
@@ -230,7 +243,7 @@ func (f *folder) walk(ctx context.Context, dir string, tests bool, visit func(re
 			}
 			return nil
 		case d.IsDir():
-			if hidden(rel) {
+			if hidden(rel) || f.TopOnly && rel != "." {
 				return fs.SkipDir
 			}
 			return nil
@@ -288,6 +301,9 @@ func (s *Set) List(name string, tests bool) (string, error) {
 	if hidden(rel) {
 		return "", errRefused("that directory is hidden")
 	}
+	if f.TopOnly && rel != "." {
+		return "", errRefused(topOnly(f.Name))
+	}
 	entries, err := fs.ReadDir(f.root.FS(), rel)
 	if err != nil {
 		return "", errRefused("no such directory")
@@ -298,6 +314,7 @@ func (s *Set) List(name string, tests bool) (string, error) {
 		entry := path.Join(rel, e.Name())
 		switch {
 		case listed >= MaxListed:
+		case e.IsDir() && f.TopOnly:
 		case e.IsDir() && !hidden(entry):
 			fmt.Fprintf(&out, "%s/\n", path.Join(f.Name, entry))
 			listed++
@@ -349,6 +366,9 @@ func (s *Set) Search(ctx context.Context, pattern, name string, sensitive, tests
 		}
 		if hidden(rel) {
 			return "", errRefused("that directory is hidden")
+		}
+		if f.TopOnly && rel != "." {
+			return "", errRefused(topOnly(f.Name))
 		}
 		places = append(places, place{f, rel})
 	}
