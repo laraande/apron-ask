@@ -133,6 +133,17 @@ func TestRoomAndAllowFromTheEnvironment(t *testing.T) {
 	if c, err = Load(path, env(map[string]string{"APRON_ASK_ALLOW": "mira"})); err != nil || c.Room != "ask" || len(c.Allow) != 1 || c.Allow[0] != "mira" {
 		t.Errorf("config = %+v, %v", c, err)
 	}
+	// The bot's name is the file's, or the environment's in its place.
+	path = write(t, "config.toml", "room = \"ask\"\nallow = [\"lars\"]\nstate_dir = \"/tmp/x\"\nbot_name = \" Docs bot \"\n", 0o600)
+	if c, err = Load(path, env(nil)); err != nil || c.BotName != "Docs bot" {
+		t.Errorf("bot_name from the file = %q, %v", c.BotName, err)
+	}
+	if c, err = Load(path, env(map[string]string{"APRON_ASK_BOT_NAME": "Help bot"})); err != nil || c.BotName != "Help bot" {
+		t.Errorf("bot_name from the environment = %q, %v", c.BotName, err)
+	}
+	if _, err = Load(path, env(map[string]string{"APRON_ASK_BOT_NAME": "Help\nbot"})); err == nil {
+		t.Error("a name of two lines loaded")
+	}
 	for name, vars := range map[string]map[string]string{
 		"nobody to answer": {"APRON_ASK_ROOM": "help"}, "no room": {"APRON_ASK_ALLOW": "lars"}, "a system identity": {"APRON_ASK_ROOM": "help", "APRON_ASK_ALLOW": "~server"},
 	} {

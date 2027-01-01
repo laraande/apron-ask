@@ -5,6 +5,10 @@ that version there, so the people who ask it questions know what changed.
 Write a part for them, not for whoever maintains the bot: a `## <version>`
 heading that is the version's tag, and a few short lines. Newest first.
 
+## v0.1.3
+
+- Whoever runs me can now choose the name I go by in this room.
+
 ## v0.1.2
 
 - I answer from a newer copy of apron-tui's docs and code.

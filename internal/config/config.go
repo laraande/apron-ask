@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/BurntSushi/toml"
 
@@ -42,6 +43,9 @@ type Config struct {
 	// DebugRoom is the room the bot posts what each answer took to, by
 	// id or title; empty is none.
 	DebugRoom string
+	// BotName is the name the bot gives its account as it starts; empty
+	// leaves the account's name as it is.
+	BotName string
 
 	// TraceDays is how many days the trace of each answer is kept; 0
 	// keeps none.
@@ -70,6 +74,7 @@ type file struct {
 	SessionIdle    *string  `toml:"session_idle"`
 	FollowUp       *string  `toml:"follow_up"`
 	DebugRoom      *string  `toml:"debug_room"`
+	BotName        string   `toml:"bot_name"`
 	TraceDays      *int     `toml:"trace_days"`
 
 	Model              string   `toml:"model"`
@@ -143,6 +148,14 @@ func Load(path string, getenv func(string) string) (Config, error) {
 				c.Allow = append(c.Allow, id)
 			}
 		}
+	}
+	// Its name too: the account is the server's, and so is what suits it.
+	c.BotName = strings.TrimSpace(f.BotName)
+	if name := strings.TrimSpace(getenv("APRON_ASK_BOT_NAME")); name != "" {
+		c.BotName = name
+	}
+	if strings.ContainsFunc(c.BotName, unicode.IsControl) {
+		return Config{}, errors.New("config: bot_name has a control character, such as a line break")
 	}
 	if c.SessionIdle = 24 * time.Hour; f.SessionIdle != nil {
 		if c.SessionIdle, err = time.ParseDuration(*f.SessionIdle); err != nil || c.SessionIdle < 0 {
