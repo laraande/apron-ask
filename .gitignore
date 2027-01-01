@@ -7,3 +7,4 @@
 .env
 /apron-ask
 /state/
+__pycache__/

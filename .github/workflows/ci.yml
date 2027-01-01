@@ -42,6 +42,8 @@ jobs:
           if [ -n "$unformatted" ]; then echo "Not gofmt'ed:"; echo "$unformatted"; exit 1; fi
       - run: go vet ./...
       - run: go test -race -timeout=10m ./...
+      - name: the tests of scripts/dev.py
+        run: python3 -I -B scripts/test_dev.py
 
   vulncheck:
     runs-on: ubuntu-latest
@@ -71,29 +73,11 @@ jobs:
           # be read here: a checkout under a strict umask gives this.
           chmod 600 deploy/container.toml
           docker build -t apron-ask:ci .
-      - name: the bot runs in it, read-only and not as root
-        run: |
-          test "$(docker image inspect apron-ask:ci --format '{{.Config.User}}')" = nonroot
-          out=$(docker run --rm --read-only -e APRON_ASK_ROOM=ask -e APRON_ASK_ALLOW=someone apron-ask:ci trace)
-          echo "$out"
-          test "$out" = "There are no traces yet."
-      - name: it knows which commits it answers from, and when they were made
-        run: |
-          out=$(docker run --rm --read-only -e APRON_ASK_ROOM=ask -e APRON_ASK_ALLOW=someone apron-ask:ci version)
-          echo "$out"
-          . deploy/sources.env
-          echo "$out" | grep -Eq "tui-docs.*: commit $(echo "$TUI_REF" | cut -c1-12), made 20[0-9-]+ [0-9:]+ UTC"
-          echo "$out" | grep -Eq "server: commit $(echo "$SERVER_REF" | cut -c1-12), made 20[0-9-]+ [0-9:]+ UTC"
-          echo "$out" | grep -Eq "protocol: commit [0-9a-f]{12}, made 20"
-      - name: it does not start without what it needs
-        run: |
-          # No key for the model's API. It gets this far only after it has
-          # opened every folder of sources, so they are in the image.
-          if out=$(docker run --rm --read-only -e APRON_ASK_ROOM=ask -e APRON_ASK_ALLOW=someone apron-ask:ci 2>&1); then
-            echo "$out"; echo "the bot started without a key"; exit 1
-          fi
-          echo "$out"
-          echo "$out" | grep -q "the model's API cannot be used"
+      - name: the image is one to run
+        # Not as root and read-only, it knows which commits it answers
+        # from, and it does not start without a key: what `make smoke`
+        # checks of an image built here.
+        run: python3 -I -B scripts/dev.py smoke apron-ask:ci
 
   ci-ok:
     # The check the ruleset requires. It runs always, also when the run was
