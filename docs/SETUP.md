@@ -198,7 +198,7 @@ filled in, and they print no secret.
 | `make logs`, `make status`, `make stop`, `make restart` | Follow, look at, stop, or rebuild and restart that container. Its state is kept in a volume. |
 | `make ctrace` | `make trace` for the container: lists its answers, or prints one with `ARGS="--full <id>"`. `make trace` shows only those of the bot run from source. |
 | `make foreground` | Runs the container in this terminal instead, to see why one does not start. |
-| `make smoke` | Builds the image and checks it as CI does: not as root, read-only, the commits it answers from, and no start without a key. |
+| `make smoke` | Builds the image and checks it as CI does: not as root, read-only, the commits it answers from, links to GitHub, and no start without a key. |
 | `make bump`, `make ready`, `make release` | A new version: see [What an image is](#what-an-image-is). |
 
 What asks the model reads the key from the environment of the command:

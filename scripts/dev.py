@@ -436,6 +436,10 @@ def check_image(tool, name):
         and re.search(r"protocol: commit [0-9a-f]{12}" + made, output)
     )
     good(knows, "it knows which commits it answers from, and when they were made", output)
+    # The origin of each repository is in the image, which the links under
+    # an answer are made from.
+    linked = re.search(r"on GitHub, where a reference can be linked: .*\btui-docs\b.*\bserver\b", output)
+    good(linked, "it can link a reference to its lines on GitHub", output)
     version = (config.get("Labels") or {}).get("org.opencontainers.image.version")
     if version:
         good(output.splitlines()[0] == f"apron-ask {version}", f"it says that it is {version}", output)
