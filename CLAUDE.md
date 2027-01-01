@@ -35,8 +35,8 @@ the owner's yes first, whatever else it improves.
 - **One version is one image, and a published image does not change.** The
   docs and code it answers from are the commits in `deploy/sources.env`, and
   the base images are pinned by digest. Newer sources come with a new
-  version: `make bump`, a part for it in `cmd/apron-ask/CHANGES.md`, commit,
-  tag, build.
+  version, and every new version takes the newest sources: `make bump`, a
+  part for it in `cmd/apron-ask/CHANGES.md`, commit, tag, build.
 
 ## Other repos
 
