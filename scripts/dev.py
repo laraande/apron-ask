@@ -166,6 +166,18 @@ def build(tool):
 def secrets(tool):
     """The environment the container takes its secrets from, or the end when one is missing."""
     env = os.environ.copy()
+    if env.get("APRON_URL"):
+        # Another server than the one on this machine. Its room and people are
+        # not the local ones, and its state is not the local bot's, so none of
+        # the defaults for those is right there: each has to be said.
+        needed = ("APRON_ASK_ROOM", "APRON_ASK_ALLOW", "APRON_ASK_NAME", "APRON_ASK_VOLUME")
+        missing = [name for name in needed if not env.get(name)]
+        if missing:
+            stop(
+                "APRON_URL is set, so this is not the server on this machine: set "
+                + ", ".join(missing)
+                + " too (the room, the user_ids it answers, and a container name and a volume of its own)"
+            )
     if not env.get("ANTHROPIC_API_KEY"):
         stop("ANTHROPIC_API_KEY is not set: give it in the environment of this command")
     if not env.get("APRON_TOKEN"):
