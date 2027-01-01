@@ -186,11 +186,13 @@ filled in, and they print no secret.
 | `make server` | Runs a local aprond in this terminal (step 1). It needs a checkout of apron-server-go beside this one. |
 | `make run` | Runs the bot from source in this terminal (step 5). |
 | `make tokens`, `make eval`, `make trace` | The bot's other commands. `make trace ARGS="--full <id>"` passes arguments on. |
-| `make check` | What CI checks of the code: gofmt, `go vet`, `go test -race`. |
+| `make check` | What CI checks of the code: gofmt, `go vet`, `go test -race`, and the tests of `scripts/dev.py`. |
 | `make start` | Builds the image of this tree and starts it as a container in the background. |
 | `make logs`, `make status`, `make stop`, `make restart` | Follow, look at, stop, or rebuild and restart that container. Its state is kept in a volume. |
 | `make ctrace` | `make trace` for the container: lists its answers, or prints one with `ARGS="--full <id>"`. `make trace` shows only those of the bot run from source. |
 | `make foreground` | Runs the container in this terminal instead, to see why one does not start. |
+| `make smoke` | Builds the image and checks it as CI does: not as root, read-only, the commits it answers from, and no start without a key. |
+| `make bump`, `make ready`, `make release` | A new version: see [What an image is](#what-an-image-is). |
 
 What asks the model reads the key from the environment of the command:
 
@@ -214,6 +216,46 @@ two names.
 `APRON_ASK_NAME` names the container, not the bot: what the bot is called in
 the room is `APRON_ASK_BOT_NAME` ([The bot's name](#the-bots-name)), which
 `make start` passes on when it is set, as it does `APRON_ASK_DEBUG_ROOM`.
+
+### A deployment's settings in a file
+
+A container on another server takes half a dozen settings. Instead of typing
+them each time, keep them in a file of your own, outside the repository, and
+name it:
+
+```sh
+mkdir -p ~/.config/apron-ask/deploy
+$EDITOR ~/.config/apron-ask/deploy/demo.env
+chmod 600 ~/.config/apron-ask/deploy/demo.env
+ANTHROPIC_API_KEY=... make restart DEPLOY=demo
+make logs DEPLOY=demo
+```
+
+```sh
+# ~/.config/apron-ask/deploy/demo.env
+APRON_URL=wss://chat.example.org/
+APRON_TOKEN_FILE=~/.config/apron-ask/demo.token
+APRON_ASK_NAME=apron-ask-demo
+APRON_ASK_VOLUME=apron-ask-demo-state
+APRON_ASK_ROOM=help
+APRON_ASK_ALLOW=user_1,user_2
+APRON_ASK_BOT_NAME=docs bot
+```
+
+- **It holds those settings and `APRON_ASK_DEBUG_ROOM`, and nothing else.**
+  No secret's value goes in it: the token stays in the file that
+  `APRON_TOKEN_FILE` names, and the key comes in the environment. A file
+  that sets anything else, or that others on the machine can read, is
+  refused.
+- **No shell reads it.** A line is `NAME=value`, and the value is taken as it
+  is: nothing in it is expanded but a `~` at the start of the token file's
+  path.
+- **The file and the environment may not disagree.** A setting that is in
+  both, with two values, stops the command, so a variable left over in a
+  shell does not send a container to another room.
+- **It is for the container's commands**: `start`, `restart`, `stop`, `logs`,
+  `status`, `foreground`, `ctrace`. `make run` and the rest from source
+  refuse it, since they use this machine's configuration and state.
 
 ## What it keeps
 
@@ -335,12 +377,19 @@ commits in `deploy/sources.env`, and the base images are pinned by digest, so
 building a version again gives the same image. To answer from newer docs:
 
 ```sh
-deploy/bump.sh      # moves deploy/sources.env to the heads of the main branches
+make bump           # moves deploy/sources.env to the heads of the main branches
 $EDITOR cmd/apron-ask/CHANGES.md    # a part headed "## v0.2.0": what is new, for the people who ask
-git commit -am "build: newer docs and code"
-git tag v0.2.0
-deploy/build.sh     # apron-ask:v0.2.0
+git commit -am "build: newer docs and code"     # on a branch, merged into main
+make ready VERSION=v0.2.0      # says whether main can be v0.2.0, and changes nothing
+make release VERSION=v0.2.0    # the signed tag, pushed, and apron-ask:v0.2.0 built and checked
 ```
+
+`make release` starts with what `make ready` checks, and makes no tag unless
+all of it holds: it is on `main`, with nothing uncommitted, at what `origin`
+has; there is no such tag yet; `CHANGES.md` has a part for the version;
+`deploy/sources.env` names the newest commit of each repository, so that
+every version answers from the newest docs and code; and CI passed on the
+commit. The tag's message is that part of `CHANGES.md`.
 
 The image knows what it is, and so does the bot:
 

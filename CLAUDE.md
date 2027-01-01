@@ -53,7 +53,8 @@ in; they are checked there when the model or its prices change.
 
 ```sh
 make help     # every command
-make check    # what CI checks of the code: gofmt, go vet, go test -race
+make check    # what CI checks of the code: gofmt, go vet, go test -race, scripts/test_dev.py
+make smoke    # build the image and check it as CI does
 make vuln     # govulncheck, as CI runs it
 ```
 
@@ -62,6 +63,8 @@ make vuln     # govulncheck, as CI runs it
 - `make eval` asks the model real questions and costs a few cents: ask before
   running it. `make tokens` needs a key too, but only counts the prompt and
   runs no model.
+- `make release` tags `main` and pushes the tag: run it only when the owner
+  asks for that version. `make ready` checks the same and changes nothing.
 - `make server` and `make run` are for two terminals of the owner's. The bot
   run from source and the container keep separate state; going from one to
   the other is safe, and running both at once on one account is not.
@@ -74,7 +77,14 @@ The `Makefile` holds one line a target. Anything longer goes in
 `scripts/dev.py`: Python with the standard library only, every program run
 from a list of arguments and never through a shell, secrets taken from the
 environment alone, and nothing that deletes. `deploy/build.sh` and
-`deploy/bump.sh` stay shell scripts.
+`deploy/bump.sh` stay shell scripts. `scripts/test_dev.py` tests it, with
+what it asks of git and GitHub scripted.
+
+A deployment's file (`DEPLOY=<name>`, in `~/.config/apron-ask/deploy/`) is
+the one thing the script reads settings from besides the environment. It is
+the owner's, outside the repo, and holds where a container runs and whom it
+answers, the server's address among them: never the key or the token, which
+the script refuses there. Print none of its values, also in an error.
 
 ## Git
 
@@ -98,4 +108,4 @@ environment alone, and nothing that deletes. `deploy/build.sh` and
 | `internal/trace` | What went into each answer, kept for 14 days |
 | `internal/eval` | The questions of `eval/apron.toml` and how answers are judged |
 | `deploy/` | The image: pinned sources, the build and bump scripts, the container's configuration |
-| `scripts/dev.py` | What the `Makefile` runs |
+| `scripts/dev.py` | What the `Makefile` runs, and `scripts/test_dev.py`, its tests |

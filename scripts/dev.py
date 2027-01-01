@@ -28,11 +28,22 @@ and for the container alone:
     APRON_ASK_VOLUME   the volume that holds its state  apron-ask-state
     APRON_ASK_ROOM     the room it answers in           ask
     APRON_ASK_ALLOW    the user_ids it answers          user_1
+    DEPLOY             a deployment, whose file holds   (none)
+                       the settings of one container
+    APRON_ASK_DEPLOY_DIR  where those files are         ~/.config/apron-ask/deploy
+
+A deployment is one container on one server. Its settings are in a file of
+the owner's, outside the repository, so that they are not typed each time:
+`make restart DEPLOY=demo` reads demo.env in that folder. The file says where the container runs and whom it answers, as NAME=value
+lines, and holds no secret's value: the token stays in its own file, named
+by APRON_TOKEN_FILE, and the key comes in the environment as always.
 
 It needs python3 and nothing beyond its standard library.
 """
 
+import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -52,6 +63,90 @@ def setting(name, default):
     return os.environ.get(name) or str(default)
 
 
+# Where the files of deployments are, one <name>.env each.
+DEPLOY_DIR = Path(setting("APRON_ASK_DEPLOY_DIR", HOME / ".config/apron-ask/deploy"))
+# What such a file may set: where a container runs and whom it answers.
+DEPLOY_SETTINGS = (
+    "APRON_URL",
+    "APRON_TOKEN_FILE",
+    "APRON_ASK_NAME",
+    "APRON_ASK_VOLUME",
+    "APRON_ASK_ROOM",
+    "APRON_ASK_ALLOW",
+    "APRON_ASK_BOT_NAME",
+    "APRON_ASK_DEBUG_ROOM",
+)
+# What it may not: these are secrets themselves.
+DEPLOY_SECRETS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "APRON_TOKEN")
+
+
+def stop(message):
+    """Ends with a message and a failing status."""
+    print(message, file=sys.stderr)
+    sys.exit(1)
+
+
+def deployment(path):
+    """The settings in a deployment's file. A ValueError says what is wrong
+    with the file, by the name of a setting and its line and never by its
+    value: a server's address is not for a terminal or a log."""
+    try:
+        mode = path.stat().st_mode
+    except OSError:
+        raise ValueError(f"there is no file {path}") from None
+    if mode & 0o077:
+        raise ValueError(f"{path} can be read by others on this machine: `chmod 600` it")
+    settings = {}
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, found, value = line.partition("=")
+        name, value, where = name.strip(), value.strip(), f"{path}:{number}"
+        if not found:
+            raise ValueError(f"{where}: not a NAME=value line")
+        if name in DEPLOY_SECRETS:
+            raise ValueError(f"{where}: {name} is a secret, and none goes in this file: give it in the environment")
+        if name not in DEPLOY_SETTINGS:
+            raise ValueError(f"{where}: {name} is not a setting of a deployment, which are " + ", ".join(DEPLOY_SETTINGS))
+        if name in settings:
+            raise ValueError(f"{where}: {name} is set twice")
+        # The value is taken as it is, but for quotes around the whole of
+        # it: nothing in it is expanded, and no shell reads it.
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        if not value:
+            raise ValueError(f"{where}: {name} has no value")
+        if name == "APRON_TOKEN_FILE":
+            value = str(Path(value).expanduser())
+        settings[name] = value
+    return settings
+
+
+def deploy(name):
+    """Puts the settings of the deployment called name into the environment."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
+        stop("DEPLOY names a deployment in lower-case letters, digits and dashes, such as demo")
+    path = DEPLOY_DIR / f"{name}.env"
+    if not path.is_file():
+        there = sorted(found.stem for found in DEPLOY_DIR.glob("*.env")) if DEPLOY_DIR.is_dir() else []
+        stop(f"there is no deployment {name}: its settings go in {path}" + (f" (there: {', '.join(there)})" if there else ""))
+    try:
+        settings = deployment(path)
+    except ValueError as wrong:
+        stop(str(wrong))
+    for key, value in settings.items():
+        # Neither wins over the other without a word: a variable left in
+        # a shell would send the container to another room or server.
+        if os.environ.get(key) not in (None, "", value):
+            stop(f"{key} is set in the environment, and to something else in {path}: leave one of them out")
+        os.environ[key] = value
+
+
+DEPLOY = os.environ.get("DEPLOY", "")
+if DEPLOY:
+    deploy(DEPLOY)
+
 SERVER_DIR = Path(setting("APRON_SERVER_DIR", ROOT.parent / "apron-server-go"))
 DEV_DIR = Path(setting("APRON_ASK_DEV_DIR", HOME / ".local/share/apron-ask-dev"))
 TOKEN_FILE = Path(setting("APRON_TOKEN_FILE", HOME / ".config/apron-ask/bot.token"))
@@ -60,12 +155,6 @@ NAME = setting("APRON_ASK_NAME", "apron-ask")
 VOLUME = setting("APRON_ASK_VOLUME", "apron-ask-state")
 ROOM = setting("APRON_ASK_ROOM", "ask")
 ALLOW = setting("APRON_ASK_ALLOW", "user_1")
-
-
-def stop(message):
-    """Ends with a message and a failing status."""
-    print(message, file=sys.stderr)
-    sys.exit(1)
 
 
 def run(args, **options):
@@ -89,19 +178,27 @@ def become(args, env=None, cwd=ROOT):
 
 
 def check(_):
-    """What CI checks of the code: gofmt, go vet, go test -race."""
+    """What CI checks of the code: gofmt, go vet, go test -race, and this script's tests."""
     listed = run(["gofmt", "-l", "."], capture_output=True, text=True).stdout.strip()
     if listed:
         stop("Not gofmt'ed:\n" + listed)
     run(["go", "vet", "./..."])
     run(["go", "test", "-race", "./..."])
+    run([sys.executable, "-I", "-B", Path(__file__).with_name("test_dev.py")])
 
 
 # From source, against a server on this machine.
 
 
+def local(what):
+    """Ends when a deployment is named: its settings are a container's."""
+    if DEPLOY:
+        stop(f"DEPLOY is for the container's commands, such as `make restart`: {what} runs from source, with the state and configuration of this machine's bot")
+
+
 def server(_):
     """Runs a local aprond in this terminal. It writes the bot's token."""
+    local("the server")
     if not (SERVER_DIR / "cmd" / "aprond").is_dir():
         stop(f"{SERVER_DIR} is no checkout of apron-server-go: set APRON_SERVER_DIR")
     # aprond writes a new token to the file before it listens. One that
@@ -123,6 +220,7 @@ def server(_):
 
 def bot(arguments):
     """Runs the bot from source, or one of its commands (tokens, eval, trace)."""
+    local("the bot")
     env = os.environ.copy()
     env.setdefault("APRON_URL", "ws://127.0.0.1:8080/ws")
     if not env.get("APRON_TOKEN"):
@@ -293,6 +391,146 @@ def ctrace(arguments):
     become(args)
 
 
+# The image, checked.
+
+
+def pins():
+    """The repositories and commits of deploy/sources.env."""
+    found = {}
+    for line in (ROOT / "deploy" / "sources.env").read_text().splitlines():
+        name, is_setting, value = line.strip().partition("=")
+        if is_setting and not name.startswith("#"):
+            found[name] = value
+    return found
+
+
+def tried(tool, name, *command):
+    """Runs the image once, read-only, with no key, token or server: how it
+    ended, and what it said."""
+    args = [tool, "run", "--rm", "--read-only", "-e", "APRON_ASK_ROOM=ask", "-e", "APRON_ASK_ALLOW=someone", name, *command]
+    done = subprocess.run(args, capture_output=True, text=True)
+    return done.returncode, (done.stdout + done.stderr).strip()
+
+
+def check_image(tool, name):
+    """Ends unless the image is one to run. CI checks its image with this."""
+
+    def good(passed, what, output=""):
+        if not passed:
+            stop(f"{name}: {what}" + (f"\n{output}" if output else ""))
+        print(f"  ok  {what}")
+
+    about = subprocess.run([tool, "image", "inspect", name, "--format", "{{json .Config}}"], capture_output=True, text=True)
+    if about.returncode != 0:
+        stop(f"there is no image {name}")
+    config = json.loads(about.stdout)
+    good(config.get("User") == "nonroot", "it does not run as root")
+    code, output = tried(tool, name, "trace")
+    good(code == 0 and output == "There are no traces yet.", "the bot runs in it, read-only", output)
+    code, output = tried(tool, name, "version")
+    pinned, made = pins(), r", made 20[0-9-]+ [0-9:]+ UTC"
+    knows = (
+        code == 0
+        and re.search(r"tui-docs.*: commit " + pinned["TUI_REF"][:12] + made, output)
+        and re.search(r"server: commit " + pinned["SERVER_REF"][:12] + made, output)
+        and re.search(r"protocol: commit [0-9a-f]{12}" + made, output)
+    )
+    good(knows, "it knows which commits it answers from, and when they were made", output)
+    version = (config.get("Labels") or {}).get("org.opencontainers.image.version")
+    if version:
+        good(output.splitlines()[0] == f"apron-ask {version}", f"it says that it is {version}", output)
+    # No key for the model's API. It gets this far only after it has opened
+    # every folder of sources, so they are in the image.
+    code, output = tried(tool, name)
+    good(code != 0 and "the model's API cannot be used" in output, "it does not start without a key", output)
+
+
+def smoke(arguments):
+    """Checks an image as CI does: the one named, or this tree's, built first."""
+    tool = engine()
+    name = arguments[0] if arguments else build(tool)
+    check_image(tool, name)
+    print(f"{name} is good")
+
+
+# A version.
+
+
+def said(args, **options):
+    """What a program prints, or None when it fails."""
+    done = subprocess.run([str(a) for a in args], cwd=ROOT, capture_output=True, text=True, **options)
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def news(changes, version):
+    """The part of CHANGES.md for a version: what is under its heading."""
+    part, inside = [], False
+    for line in changes.splitlines():
+        if line.startswith("## "):
+            inside = line.strip() == f"## {version}"
+        elif inside:
+            part.append(line)
+    return "\n".join(part).strip()
+
+
+def checked(arguments):
+    """The version named and what to say of it in its tag, or the end when
+    main is not ready to be released as it. It changes nothing."""
+    version = arguments[0] if arguments else ""
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version):
+        stop("name the version, such as `make release VERSION=v0.2.0`")
+
+    def good(passed, what, otherwise):
+        if not passed:
+            stop(f"not ready: {otherwise}")
+        print(f"  ok  {what}")
+
+    good(said(["git", "rev-parse", "--abbrev-ref", "HEAD"]) == "main", "on main", "a version is made of main: `git switch main`")
+    good(said(["git", "status", "--porcelain"]) == "", "nothing uncommitted", "the working tree has changes that are not committed")
+    quiet = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    good(said(["git", "fetch", "--quiet", "--tags", "origin"], env=quiet) is not None, "read origin", "origin could not be read")
+    head = said(["git", "rev-parse", "HEAD"])
+    good(head and head == said(["git", "rev-parse", "origin/main"]), "main is what origin has", "main is not at origin/main: `git pull`")
+    good(said(["git", "rev-parse", "-q", "--verify", f"refs/tags/{version}"]) is None, f"no tag {version} yet", f"there is a tag {version} already")
+    part = news((ROOT / "cmd" / "apron-ask" / "CHANGES.md").read_text(), version)
+    good(part, f"CHANGES.md says what is new in {version}", f"cmd/apron-ask/CHANGES.md has no part headed \"## {version}\"")
+    # Every version takes the newest docs and code.
+    pinned = pins()
+    for repo, ref in (("TUI_REPO", "TUI_REF"), ("SERVER_REPO", "SERVER_REF")):
+        newest = (said(["git", "ls-remote", pinned[repo], "HEAD"], env={**quiet, "GIT_CONFIG_GLOBAL": os.devnull}) or "").split("\t")[0]
+        good(re.fullmatch(r"[0-9a-f]{40}", newest), f"read the head of {pinned[repo]}", f"could not read the head of {pinned[repo]}")
+        good(newest == pinned[ref], f"{ref} is the newest commit", f"deploy/sources.env is behind {pinned[repo]}: `make bump` on a branch, and merge that first")
+    # What CI said of this commit, as the pull request's checks are named.
+    runs = said(["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{head}/check-runs"])
+    good(runs is not None, "asked GitHub for the checks", "GitHub could not be asked for the checks of this commit: `gh auth status`")
+    passed = {run["name"] for run in json.loads(runs)["check_runs"] if run["conclusion"] == "success"}
+    for check in ("ci-ok", "codeql-ok"):
+        good(check in passed, f"{check} passed on {head[:7]}", f"{check} has not passed on {head[:7]}: wait for it, or look at it")
+    return version, f"apron-ask {version}\n\n{part}\n"
+
+
+def ready(arguments):
+    """Says whether main can be released as the version named. It changes nothing."""
+    version, _ = checked(arguments)
+    print(f"main is ready to be {version}: `make release VERSION={version}`")
+
+
+def release(arguments):
+    """Tags main as the version named, signed, pushes the tag, and builds and checks the image."""
+    version, message = checked(arguments)
+    run(["git", "tag", "-s", version, "-F", "-"], input=message, text=True)
+    print(f"  ok  tagged {version}, signed")
+    if subprocess.run(["git", "push", "--quiet", "origin", f"refs/tags/{version}"], cwd=ROOT).returncode != 0:
+        stop(f"the tag {version} is made here and not pushed: `git push origin {version}` when origin answers")
+    print(f"  ok  pushed the tag {version}")
+    tool = engine()
+    name = build(tool)
+    if name != f"apron-ask:{version}":
+        stop(f"the image built is {name}, not apron-ask:{version}")
+    check_image(tool, name)
+    print(f"{name} is built and good. To run it: `make restart`, with DEPLOY=<name> for a deployment.")
+
+
 COMMANDS = {
     "check": check,
     "server": server,
@@ -305,6 +543,9 @@ COMMANDS = {
     "logs": logs,
     "status": status,
     "ctrace": ctrace,
+    "smoke": smoke,
+    "ready": ready,
+    "release": release,
 }
 
 
