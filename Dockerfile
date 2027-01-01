@@ -61,7 +61,9 @@ FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c
 LABEL org.opencontainers.image.title="apron-ask"
 COPY --from=build /out/apron-ask /usr/local/bin/apron-ask
 COPY --from=sources /srv/sources /srv/sources
-COPY deploy/container.toml /etc/apron-ask/config.toml
+# With the mode said: the bot is not root, and a file that only its owner
+# may read where the image is built would be one the bot cannot read.
+COPY --chmod=0644 deploy/container.toml /etc/apron-ask/config.toml
 COPY --from=build --chown=nonroot:nonroot /out/state /var/lib/apron-ask
 USER nonroot
 VOLUME /var/lib/apron-ask

@@ -66,7 +66,11 @@ jobs:
         with:
           persist-credentials: false
       - name: build
-        run: docker build -t apron-ask:ci .
+        run: |
+          # The image may not depend on how the files it is built from can
+          # be read here: a checkout under a strict umask gives this.
+          chmod 600 deploy/container.toml
+          docker build -t apron-ask:ci .
       - name: the bot runs in it, read-only and not as root
         run: |
           test "$(docker image inspect apron-ask:ci --format '{{.Config.User}}')" = nonroot
