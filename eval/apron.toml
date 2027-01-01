@@ -122,6 +122,24 @@ must = ['\b[0-9a-f]{12}\b']
 no_cite = true
 max_calls = 1
 
+# A question about the bot itself is answered from what the prompt says of
+# it: in a sentence or two, with no lookup, and without going on to what
+# the projects do with the thing asked about.
+[[case]]
+ask = "Are you able to follow apron links and read their contents?"
+must = ["can't|cannot|can not|not able|unable"]
+must_not = ['[a-z-]+/[A-Za-z0-9_./-]+\.[a-z]+:[0-9]']
+no_cite = true
+max_calls = 1
+max_words = 60
+
+# A request that is worded as a question about the bot is a request.
+[[case]]
+ask = "Can you look in HISTORY.md for what was new in apron-tui in the week of 2026-12-28?"
+must = ['/upload']
+cite = ["tui/HISTORY.md"]
+max_calls = 3
+
 # In a room where people also talk to each other (answer = "addressed"),
 # the bot is given what was said before a message, and is asked about a
 # message that may not be for it. said is the room's talk before the

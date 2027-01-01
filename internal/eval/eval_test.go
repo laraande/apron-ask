@@ -73,6 +73,21 @@ func TestRunChecksEachCase(t *testing.T) {
 	}
 }
 
+// A case can say how long an answer may be. The links the bot lists under
+// an answer are not counted as its words.
+func TestCheckCountsTheAnswersWords(t *testing.T) {
+	result := answer.Result{Text: "No: I read the project folders and nothing behind a link.\n\nOn GitHub:\n- [tui-docs/GUIDE.md:1932](https://github.com/example/apron-tui/blob/0123456789ab/docs/GUIDE.md?plain=1#L1932)"}
+	if problems := Check(Case{Ask: "links", NoCite: true, MaxWords: 11}, result); len(problems) != 0 {
+		t.Errorf("11 words within 11: %q", problems)
+	}
+	if problems := Check(Case{Ask: "links", NoCite: true, MaxWords: 10}, result); strings.Join(problems, "|") != "has 11 words, over 10" {
+		t.Errorf("11 words over 10: %q", problems)
+	}
+	if problems := Check(Case{Ask: "links", NoCite: true}, result); len(problems) != 0 {
+		t.Errorf("with no limit: %q", problems)
+	}
+}
+
 // In a room where people also talk to each other, a case says what was
 // said before the message, and whether passing on it is right.
 func TestRunWithTheRoomsTalk(t *testing.T) {
@@ -120,8 +135,8 @@ func TestLoad(t *testing.T) {
 		}
 		return path
 	}
-	cases, err := Load(write("[[case]]\nask = \"a?\"\nmust = [\"x\"]\ncite = [\"docs/\"]\n\n[[case]]\nask = \"b?\"\nfollow = \"c?\"\nno_cite = true\nmax_calls = 2\n"))
-	if err != nil || len(cases) != 2 || cases[0].Must[0] != "x" || cases[1].Follow != "c?" || !cases[1].NoCite || cases[1].MaxCalls != 2 {
+	cases, err := Load(write("[[case]]\nask = \"a?\"\nmust = [\"x\"]\ncite = [\"docs/\"]\n\n[[case]]\nask = \"b?\"\nfollow = \"c?\"\nno_cite = true\nmax_calls = 2\nmax_words = 60\n"))
+	if err != nil || len(cases) != 2 || cases[0].Must[0] != "x" || cases[1].Follow != "c?" || !cases[1].NoCite || cases[1].MaxCalls != 2 || cases[1].MaxWords != 60 {
 		t.Errorf("Load = %+v, %v", cases, err)
 	}
 	for name, content := range map[string]string{

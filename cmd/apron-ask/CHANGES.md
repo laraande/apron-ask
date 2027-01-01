@@ -7,6 +7,8 @@ heading that is the version's tag, and a few short lines. Newest first.
 
 ## v0.1.6
 
+- Asked about myself, such as what I can read or open, I now answer in a
+  sentence or two, and leave out what the projects do with it.
 - Whoever runs me can now have me answer only what is meant for me, so that
   people can also talk to each other in my room. Speak to me with a mention,
   with "Bot," or my name at the start, or with a reply to one of my messages.

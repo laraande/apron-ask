@@ -35,8 +35,10 @@ type Case struct {
 	Cite   []string `toml:"cite"`
 	NoCite bool     `toml:"no_cite"`
 	// MaxCalls, if set, is the most requests to the model the answer may
-	// take.
+	// take, and MaxWords the most words the answer may have, not counting
+	// the links the bot lists under it.
 	MaxCalls int `toml:"max_calls"`
+	MaxWords int `toml:"max_words"`
 
 	// The next are for a room where people also talk to each other. Said
 	// is what was said there before the message that is checked, oldest
@@ -154,6 +156,9 @@ func Check(c Case, result answer.Result) []string {
 	}
 	if result.Report != nil && c.MaxCalls > 0 && result.Report.Calls > c.MaxCalls {
 		problems = append(problems, fmt.Sprintf("took %d requests, over %d", result.Report.Calls, c.MaxCalls))
+	}
+	if words := len(strings.Fields(answer.Unlinked(result.Text))); c.MaxWords > 0 && words > c.MaxWords {
+		problems = append(problems, fmt.Sprintf("has %d words, over %d", words, c.MaxWords))
 	}
 	return problems
 }
