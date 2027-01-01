@@ -57,11 +57,20 @@ RUN set -eu; \
     fetch apron-tui "$TUI_REPO" "${TUI_REF:-}"; \
     fetch apron-server-go "$SERVER_REPO" "${SERVER_REF:-}"
 
+# The configuration, and its folder, with modes made here. The image is not
+# to take the mode the file has where it is built: under a strict umask
+# that is readable by its owner alone, and the bot, which is not root,
+# could not read it. A mode given to COPY is no way to say it: one engine
+# gives that mode to the folder it makes too, which then cannot be entered.
+FROM go AS config
+COPY deploy/container.toml /tmp/container.toml
+RUN install -D -m 0644 /tmp/container.toml /out/apron-ask/config.toml
+
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 LABEL org.opencontainers.image.title="apron-ask"
 COPY --from=build /out/apron-ask /usr/local/bin/apron-ask
 COPY --from=sources /srv/sources /srv/sources
-COPY deploy/container.toml /etc/apron-ask/config.toml
+COPY --from=config /out/apron-ask /etc/apron-ask
 COPY --from=build --chown=nonroot:nonroot /out/state /var/lib/apron-ask
 USER nonroot
 VOLUME /var/lib/apron-ask
