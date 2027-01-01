@@ -99,6 +99,8 @@ type Service struct {
 	// at a time in it.
 	mu     sync.Mutex
 	queues map[string]*queue
+	// closing is set once the bot stops: no work is queued after that.
+	closing bool
 	// flagged holds who has marked which answer as wrong.
 	flagged map[string]bool
 	work    sync.WaitGroup
@@ -356,8 +358,22 @@ func (s *Service) Err() string { return errClass(s.bot.Err()) }
 func (s *Service) Close() {
 	s.bot.Close()
 	s.cancel()
-	s.work.Wait()
+	s.finish()
 	s.cursor.close()
+}
+
+// finish waits for the work that is queued, and lets none be queued after
+// it. The bot's library does not wait for a handler when it closes, so one
+// may still be on its way to a queue with a message. Without this, that
+// work would start when nothing waits for it any more, beside a state that
+// is being closed, and it would be added to what is waited for while that
+// is waited for, which a WaitGroup does not allow. A message left so is
+// answered when the bot starts again, like any it did not get to.
+func (s *Service) finish() {
+	s.mu.Lock()
+	s.closing = true
+	s.mu.Unlock()
+	s.work.Wait()
 }
 
 // callIDer is a connection that takes a request's id from its caller, as
@@ -533,6 +549,9 @@ type queue struct {
 func (s *Service) enqueue(roomID string, job func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closing {
+		return
+	}
 	q := s.queues[roomID]
 	if q == nil {
 		q = &queue{}
