@@ -5,6 +5,13 @@ that version there, so the people who ask it questions know what changed.
 Write a part for them, not for whoever maintains the bot: a `## <version>`
 heading that is the version's tag, and a few short lines. Newest first.
 
+## v0.1.4
+
+- A 👎 on one of my answers now reaches whoever runs me in every room. In a
+  private room it was lost.
+- Asked for "the command" for something, I give the one you type in the
+  chat first.
+
 ## v0.1.3
 
 - Whoever runs me can now choose the name I go by in this room.
