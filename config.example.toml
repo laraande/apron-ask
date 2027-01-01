@@ -13,10 +13,14 @@ room = "ask"
 allow = ["lars"]
 
 # The room the bot posts what each answer took to: time, requests, tokens,
-# cost, and what it looked up. The bot makes it when there is none, as
-# visible as the room above. Someone who writes "debug" or "logs" (as a
-# reply to an answer, or in a thread) gets a link to it. Default: the
-# room's name with -debug; "" for none.
+# cost, and what it looked up. The bot makes it when there is none.
+# Someone who writes "debug" or "logs" (as a reply to an answer, or in a
+# thread) gets a link to it. Default: the room's name with -debug; "" for
+# none.
+#
+# Where the room above is private, the bot makes no debug room, since
+# nobody else could enter one of its own. To have one there, make a
+# private room, add the bot to it, and give its room_id here.
 # debug_room = "ask-debug"
 
 # How many days the bot keeps a trace of each answer: the question, every
@@ -70,8 +74,11 @@ max_day_usd = 1.00
 # names match the patterns (default *.md and *.go), outside hidden folders.
 # Files named by tests are left out of searches and lists unless the
 # question is about tests, so that they do not crowd out the code.
-# Pinned files go whole into every prompt; the rest is looked up. With no
-# [[source]], the bot has no model and its answers are canned.
+# Pinned files go whole into every prompt; the rest is looked up. With
+# top_only, only the files at the top of the folder are read, and nothing
+# in its directories: for a README or a changelog beside folders that are
+# not to be read. With no [[source]], the bot has no model and its answers
+# are canned.
 [[source]]
 name = "docs"
 path = "~/src/project/docs"
@@ -82,3 +89,9 @@ pin = ["KEYS.md"]
 # name = "code"
 # path = "~/src/project/internal"
 # tests = ["*_test.go"]
+
+# [[source]]
+# name = "project"
+# path = "~/src/project"
+# patterns = ["HISTORY.md", "README.md"]
+# top_only = true

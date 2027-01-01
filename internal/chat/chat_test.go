@@ -51,10 +51,13 @@ type world struct {
 	t      *testing.T
 	server *aprondtest.Server
 	lars   *aprondtest.Client
-	room   string
-	token  string
-	dir    string
-	logs   *syncBuffer
+	// account is a connection of the bot's account that is not the bot:
+	// the tests look at the account's rooms through it.
+	account *aprondtest.Client
+	room    string
+	token   string
+	dir     string
+	logs    *syncBuffer
 	// traces, if set, is where the bot keeps its traces.
 	traces *trace.Store
 	// idle, if set, is how long a thread may be idle.
@@ -64,6 +67,12 @@ type world struct {
 	followUp time.Duration
 	// noDebug runs the bot without a debug room.
 	noDebug bool
+	// debug, if set, is the debug room the bot is given, in place of the
+	// title ask-debug.
+	debug string
+	// version and news, if set, are the version the bot runs as and what
+	// it says is new in it.
+	version, news string
 	// answerer, if set, answers in place of the canned one.
 	answerer answer.Answerer
 	// wrap, if set, wraps each connection the bot opens.
@@ -89,20 +98,42 @@ func (s *syncBuffer) String() string {
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
+	return newWorldIn(t, false)
+}
+
+// newWorldIn is newWorld with an ask room that is private, if private:
+// lars made it and added the bot, which cannot enter it by itself.
+func newWorldIn(t *testing.T, private bool) *world {
+	t.Helper()
 	w := &world{t: t, dir: t.TempDir(), logs: &syncBuffer{}}
 	w.server = aprondtest.Serve(t, aprond.DefaultConfig())
 	w.lars = w.server.Member("lars")
-	account := w.server.Member(botID, "bot")
-	if account.Token == "" {
+	w.account = w.server.Member(botID, "bot")
+	if w.account.Token == "" {
 		t.Fatal("the bot's account has no token")
 	}
-	w.token = account.Token
-	room, err := w.lars.CreateRoom("ask", false)
+	w.token = w.account.Token
+	room, err := w.lars.CreateRoom("ask", private)
 	if err != nil {
 		t.Fatalf("creating the room: %v", err)
 	}
 	w.room = room
+	if private {
+		if err := w.lars.Call("room_join", apron.RoomJoinParams{RoomID: room, UserID: botID}, nil); err != nil {
+			t.Fatalf("adding the bot to the room: %v", err)
+		}
+	}
 	return w
+}
+
+// botRooms are the rooms the bot's account is in.
+func (w *world) botRooms() []apron.RoomView {
+	w.t.Helper()
+	var result apron.RoomListResult
+	if err := w.account.Call("room_list", apron.RoomListParams{}, &result); err != nil {
+		w.t.Fatal(err)
+	}
+	return result.Joined
 }
 
 // start starts the bot, which is closed when the test ends unless the test
@@ -135,10 +166,15 @@ func (w *world) startWith(url string) (*chat.Service, error) {
 		answerer = w.answerer
 	}
 	debugRoom := "ask-debug"
+	if w.debug != "" {
+		debugRoom = w.debug
+	}
 	if w.noDebug {
 		debugRoom = ""
 	}
 	service, err := chat.Start(ctx, dial, chat.Options{
+		Version:     w.version,
+		News:        w.news,
 		DebugRoom:   debugRoom,
 		Traces:      w.traces,
 		Room:        "ask",
@@ -393,6 +429,16 @@ func TestOnlyAllowedPeopleAreAnswered(t *testing.T) {
 		if r.RoomID == theirs && slices.Contains(members(r), botID) {
 			t.Error("the bot joined a thread of someone it does not answer")
 		}
+	}
+	// Whoever runs the bot can tell from its log why someone got nothing:
+	// it says so once for each of them, however often they write, and says
+	// at the start how many it answers.
+	logs := w.logs.String()
+	if n := strings.Count(logs, "not on the allowlist"); n != 1 || !strings.Contains(logs, "user=mallory") {
+		t.Errorf("the log says %d times that someone is not on the allowlist, want once, for mallory:\n%s", n, logs)
+	}
+	if !strings.Contains(logs, "allowed=3") {
+		t.Errorf("the log does not say how many people the bot answers:\n%s", logs)
 	}
 }
 
@@ -1284,5 +1330,127 @@ func TestAnotherRunsAnswersAreNotGivenAgain(t *testing.T) {
 		if n := w.answersTo(c.room, c.id); n != 1 {
 			t.Errorf("answers to %s = %d, want 1", name, n)
 		}
+	}
+}
+
+// In a private ask room the bot makes no debug room: nobody could enter a
+// private room of the bot's own, and it adds no one. It takes no room for
+// one by its title either, which anyone may give a room; only the room
+// whose room_id it was given.
+func TestPrivateAskRoomGetsNoDebugRoomOfTheBotsOwn(t *testing.T) {
+	w := newWorldIn(t, true)
+	// A room an earlier version of the bot made, with only the bot in it.
+	if _, err := w.account.CreateRoom("ask-debug", true); err != nil {
+		t.Fatal(err)
+	}
+	service := w.start()
+	for _, r := range w.botRooms() {
+		if r.RoomID != w.room {
+			t.Errorf("the bot is in %s (%q), want only the ask room", r.RoomID, r.Title)
+		}
+	}
+	if !strings.Contains(w.logs.String(), "no debug room: the ask room is private") {
+		t.Errorf("the log does not say why there is no debug room:\n%s", w.logs.String())
+	}
+	question, err := w.lars.Post(w.room, "Still answering?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := w.lars.Message(fromBot(question))
+	request, err := w.lars.Post(w.room, "debug", aprond.ReplyTo(reply.MessageID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := w.lars.Message(fromBot(request)); !strings.Contains(got.Body.Text, "no debug log on this server") {
+		t.Errorf("the reply to debug = %q", got.Body.Text)
+	}
+	service.Close()
+
+	// A private room that lars made and added the bot to, given by its
+	// room_id, is used.
+	debug, err := w.lars.CreateRoom("what the bot did", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.lars.Call("room_join", apron.RoomJoinParams{RoomID: debug, UserID: botID}, nil); err != nil {
+		t.Fatal(err)
+	}
+	w.debug = debug
+	w.start()
+	again, err := w.lars.Post(w.room, "And now?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.lars.Message(fromBot(again))
+	eventually(t, "the answer is reported in the room lars made", func() bool { return w.debugHas(debug, "asked in the ask room") })
+}
+
+// The first time a version of the bot runs in a room, it says so there,
+// with what is new in it; a restart of the same version says nothing.
+func TestNewVersionIsAnnouncedOnce(t *testing.T) {
+	w := newWorld(t)
+	asked := &about{}
+	w.answerer = asked
+	announcements := func() []apron.Message {
+		t.Helper()
+		var history apron.HistoryResult
+		if err := w.lars.Call("history", apron.HistoryParams{RoomID: w.room, Limit: 200}, &history); err != nil {
+			t.Fatal(err)
+		}
+		var found []apron.Message
+		for _, m := range history.Messages {
+			if m.IsNew() && m.From.UserID == botID && m.ReplyTo.MessageID == 0 {
+				found = append(found, m)
+			}
+		}
+		return found
+	}
+
+	// A build with no version has nothing to say.
+	w.start().Close()
+	if got := announcements(); len(got) != 0 {
+		t.Fatalf("a bot with no version announced %q", got[0].Body.Text)
+	}
+
+	w.version, w.news = "v0.2.0", "- I read the history of the project now."
+	w.start().Close()
+	first := announcements()
+	if len(first) != 1 || !strings.Contains(first[0].Body.Text, "apron-ask v0.2.0") || !strings.Contains(first[0].Body.Text, w.news) {
+		t.Fatalf("the announcements of v0.2.0 = %+v", first)
+	}
+	if strings.Contains(first[0].Body.Text, "in place of") {
+		t.Errorf("the first version says it replaces one: %q", first[0].Body.Text)
+	}
+
+	// The same version again: nothing more.
+	w.start().Close()
+	if got := announcements(); len(got) != 1 {
+		t.Fatalf("after a restart of the same version there are %d announcements, want 1", len(got))
+	}
+
+	w.version, w.news = "v0.3.0", ""
+	w.start()
+	second := announcements()
+	if len(second) != 2 || !strings.Contains(second[1].Body.Text, "apron-ask v0.3.0") || !strings.Contains(second[1].Body.Text, "in place of v0.2.0") {
+		t.Fatalf("the announcements after v0.3.0 = %+v", second)
+	}
+
+	// The announcement is the bot's own words, so a reply to it carries
+	// it, and an ordinary question does not.
+	plain, err := w.lars.Post(w.room, "What does Ctrl+K do?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.lars.Message(fromBot(plain))
+	if got := said(asked.last()); len(got) != 0 {
+		t.Errorf("a question that replies to nothing carried %q", got)
+	}
+	reply, err := w.lars.Post(w.room, "What else is new?", aprond.ReplyTo(second[1].MessageID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.lars.Message(fromBot(reply))
+	if got := said(asked.last()); len(got) != 1 || !strings.HasPrefix(got[0], "bot: **apron-ask v0.3.0**") {
+		t.Errorf("a reply to the announcement carried %q", got)
 	}
 }

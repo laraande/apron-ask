@@ -106,12 +106,26 @@ replies with a link to that answer's report in the debug room, `ask-debug`:
 
 You can also read `ask-debug` directly: every answer gets a report there.
 
+Where the bot's room is private there is no debug room, unless whoever runs
+the bot set one up, and the bot says so when you ask for the log.
+
 ## Say an answer is wrong
 
 React to the answer with 👎 (`+` opens the reactions in apron-tui). The bot
 notes it in the debug room with links to the answer and its report, and
 records it with the answer's trace, where whoever runs the bot can see all
 that went into it.
+
+## What it knows about itself
+
+Ask it which version it is, or how current it is: it knows its version, and
+the commit and date of each folder of docs and code it answers from. What it
+knows stops there. For what changed lately it has what the projects wrote
+down, such as apron-tui's `HISTORY.md`, and no list of commits or pull
+requests.
+
+When a new version of the bot starts, it says so in the room, once, with
+what is new in it.
 
 ## When it does not answer
 

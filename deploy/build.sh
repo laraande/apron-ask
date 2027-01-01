@@ -32,7 +32,16 @@ else
     echo "the working tree has changes that are not committed: building apron-ask:dev, which is not for publishing" >&2
 fi
 
+# A version with a tag says what is new in it where it first runs.
+case $version in
+v[0-9]*)
+    grep -qx "## $version" cmd/apron-ask/CHANGES.md 2>/dev/null ||
+        echo "cmd/apron-ask/CHANGES.md has no part for $version: the bot will say its version without what is new" >&2
+    ;;
+esac
+
 "$engine" build -q -t "apron-ask:$version" \
+    --build-arg VERSION="$version" \
     --label org.opencontainers.image.version="$version" \
     --label org.opencontainers.image.revision="$revision" \
     --label chat.apron.ask.source.apron-tui="$TUI_REF" \

@@ -55,7 +55,15 @@ type Options struct {
 	FollowUp time.Duration
 	// DebugRoom is the room the bot posts what each answer took to: its
 	// room_id or its title, made when there is none. Empty is no such room.
+	// Where the ask room is private the bot makes none, and takes only
+	// the room with this room_id (openDebug).
 	DebugRoom string
+	// Version is the version of the bot, as its build names it. The first
+	// time a version runs with a state folder, the bot says so in the ask
+	// room, with News under it: what is new in that version, as markdown.
+	// Empty is a build with no version, which announces nothing.
+	Version string
+	News    string
 	// Traces, if set, keeps all that went into each answer.
 	Traces *trace.Store
 	// Answerer makes the answers.
@@ -96,9 +104,11 @@ type Service struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	// bots remembers, for a while, whether a user is a bot.
-	botsMu sync.Mutex
-	bots   map[string]botCheck
+	// bots remembers, for a while, whether a user is a bot, and strangers
+	// who has been logged as someone the bot does not answer.
+	botsMu    sync.Mutex
+	bots      map[string]botCheck
+	strangers map[string]bool
 
 	// seen is what the rooms showed of the bot's answers as it caught up.
 	seen answers
@@ -164,7 +174,7 @@ func Start(ctx context.Context, dial apron.Dialer, o Options) (*Service, error) 
 	}
 	s := &Service{
 		options: o, log: o.Log, store: st, ready: make(chan struct{}),
-		queues: map[string]*queue{}, flagged: map[string]bool{}, bots: map[string]botCheck{},
+		queues: map[string]*queue{}, flagged: map[string]bool{}, bots: map[string]botCheck{}, strangers: map[string]bool{},
 		cursor: &cursor{file: feed.File(filepath.Join(o.StateDir, "cursor"))},
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
@@ -248,8 +258,9 @@ func (s *Service) enter(ctx context.Context) error {
 	if matches[0].Private {
 		visibility = "private"
 	}
-	s.log.Info("ready", "room", s.room, "visibility", visibility, "bot", s.bot.UserID(), "open_threads", len(s.store.all()))
+	s.log.Info("ready", "room", s.room, "visibility", visibility, "bot", s.bot.UserID(), "allowed", len(s.options.Allow), "open_threads", len(s.store.all()))
 	s.openDebug(ctx, rooms, matches[0])
+	s.announce(ctx)
 	s.resume(ctx)
 	for _, r := range rooms.Joined {
 		_, mine := s.store.get(r.RoomID)
@@ -260,6 +271,42 @@ func (s *Service) enter(ctx context.Context) error {
 	}
 	s.adoptAll(ctx)
 	return nil
+}
+
+// maxNews bounds what an announcement says is new, in bytes: a server
+// takes only so long a message.
+const maxNews = 4000
+
+// announce says in the ask room that a version of the bot runs there,
+// and what is new in it, the first time that version runs with this state
+// folder. A restart of the same version says nothing, and neither does a
+// build with no version. The text is the bot's own, from its build: no
+// one's message and nothing of the model's.
+func (s *Service) announce(ctx context.Context) {
+	version, was := s.options.Version, s.store.version()
+	if version == "" || version == was {
+		return
+	}
+	text := "**apron-ask " + version + "** is answering here now"
+	if was != "" {
+		text += ", in place of " + was
+	}
+	text += "."
+	if news := strings.TrimSpace(s.options.News); news != "" {
+		if len(news) > maxNews {
+			news = strings.ToValidUTF8(news[:maxNews], "") + "…"
+		}
+		text += "\n\n" + news
+	}
+	post := apron.MessageParams{RoomID: s.room, Body: apron.Body{Text: text, Format: apron.Markdown}}
+	if err := s.call(ctx, "version-"+was+"-"+version, "message", post, nil); err != nil {
+		s.log.Warn("saying which version this is", "error", errClass(err))
+		return
+	}
+	if err := s.store.setVersion(version); err != nil {
+		s.log.Error("saving the version that was announced", "error", err.Error())
+	}
+	s.log.Info("announced the version", "version", version, "was", was)
 }
 
 // Room is the room_id of the room questions are asked in.
@@ -377,6 +424,7 @@ func (s *Service) onMessage(ctx context.Context, b *bot.Bot, m apron.Message) {
 		return
 	}
 	if !s.allowed(ctx, m) {
+		s.stranger(m)
 		return
 	}
 	switch session, mine := s.store.get(m.RoomID); {
@@ -410,6 +458,26 @@ func (s *Service) onMessage(ctx context.Context, b *bot.Bot, m apron.Message) {
 			return
 		}
 		s.enqueue(m.RoomID, func() { s.answer(s.ctx, m.RoomID, m) })
+	}
+}
+
+// stranger logs, once for each of them, that someone who wrote in the ask
+// room or a thread of the bot's is not on the allowlist, so that whoever
+// runs the bot can tell why they got no answer. It logs who, never what
+// they wrote.
+func (s *Service) stranger(m apron.Message) {
+	id := m.From.UserID
+	_, mine := s.store.get(m.RoomID)
+	if !m.IsNew() || m.Body.IsZero() || id == s.bot.UserID() || strings.HasPrefix(id, "~") ||
+		slices.Contains(s.options.Allow, id) || m.RoomID != s.room && !mine {
+		return
+	}
+	s.botsMu.Lock()
+	known := s.strangers[id]
+	s.strangers[id] = true
+	s.botsMu.Unlock()
+	if !known {
+		s.log.Info("not answering someone who is not on the allowlist", "user", id)
 	}
 }
 
