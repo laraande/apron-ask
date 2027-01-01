@@ -20,6 +20,9 @@ and reads whatever folders it is given.
   only what is meant for it: a mention, "Bot, what do you think?", or a
   reply to it. It then reads what was said in the room just before, and
   stays silent after a remark that needs no answer.
+- A question can point at a message with an Apron link. The bot reads that
+  message with it, when it is on the bot's server and the asker can read it
+  too.
 - It answers with Claude Haiku 5.5 from the folders in its configuration,
   through three tools that list, search and read inside them and do nothing
   else. Answers cite `path:line`, and the bot checks that each reference
@@ -31,7 +34,9 @@ and reads whatever folders it is given.
 ## Limits
 
 - It answers only the user ids on its allowlist, and never itself or other
-  bots. Only those people's messages and its own answers go into a prompt.
+  bots. Only those people's messages and its own answers go into a prompt,
+  and a message that one of them links to in a question, which is read only
+  where that person can read it themselves.
 - It can only read, and only files in the configured folders whose names
   match the patterns given: no shell, no writes, no network but the server
   and the model's API. Hidden files, links, binaries and large files are

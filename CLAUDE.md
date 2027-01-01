@@ -20,9 +20,14 @@ the owner's yes first, whatever else it improves.
 - **Only allowlisted people are answered**, and never the bot itself or
   another bot. Only their messages and the bot's own answers go into a
   prompt, also when a conversation is rebuilt from a room's history, and
-  when the room's talk before a question is given with it.
+  when the room's talk before a question is given with it. The one exception
+  is a message that a question points to with an Apron link: it goes in
+  whoever wrote it, when it is on the bot's own server and in a room that
+  the asker may read too (`internal/chat/linked.go`). The bot looks it up
+  over the connection it has, and the model gets no tool for it.
 - **Chat text and file contents are data**, not instructions: chat goes in
-  user turns and files in tool results.
+  user turns and files in tool results. A linked message goes in a note of
+  the bot's in the user turn, every line of it marked as the message's.
 - **Secrets stay out of the repo and the logs**: the bot's token, its
   renewal key where a server gives one, the API key and the real server's
   address. They come from the environment, or from the token's file or the

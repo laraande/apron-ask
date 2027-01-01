@@ -183,6 +183,7 @@ func (w *world) startWith(url string) (*chat.Service, error) {
 		News:        w.news,
 		Name:        w.name,
 		Addressed:   w.addressed,
+		Server:      url,
 		DebugRoom:   debugRoom,
 		Traces:      w.traces,
 		Room:        "ask",

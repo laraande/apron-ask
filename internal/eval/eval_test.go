@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -73,6 +74,21 @@ func TestRunChecksEachCase(t *testing.T) {
 	}
 }
 
+// A case can say how long an answer may be. The links the bot lists under
+// an answer are not counted as its words.
+func TestCheckCountsTheAnswersWords(t *testing.T) {
+	result := answer.Result{Text: "No: I read the project folders and nothing behind a link.\n\nOn GitHub:\n- [tui-docs/GUIDE.md:1932](https://github.com/example/apron-tui/blob/0123456789ab/docs/GUIDE.md?plain=1#L1932)"}
+	if problems := Check(Case{Ask: "links", NoCite: true, MaxWords: 11}, result); len(problems) != 0 {
+		t.Errorf("11 words within 11: %q", problems)
+	}
+	if problems := Check(Case{Ask: "links", NoCite: true, MaxWords: 10}, result); strings.Join(problems, "|") != "has 11 words, over 10" {
+		t.Errorf("11 words over 10: %q", problems)
+	}
+	if problems := Check(Case{Ask: "links", NoCite: true}, result); len(problems) != 0 {
+		t.Errorf("with no limit: %q", problems)
+	}
+}
+
 // In a room where people also talk to each other, a case says what was
 // said before the message, and whether passing on it is right.
 func TestRunWithTheRoomsTalk(t *testing.T) {
@@ -111,6 +127,34 @@ func TestRunWithTheRoomsTalk(t *testing.T) {
 	}
 }
 
+// A case gives the messages that the links of its message point to, as the
+// bot would have looked them up.
+func TestRunWithLinkedMessages(t *testing.T) {
+	a := &scripted{answers: map[string]answer.Result{
+		"apron:?room=a&message=1 this?": cited("Press `Ctrl+O` (tui-docs/KEYS.md:29).", trace.Citation{Ref: "tui-docs/KEYS.md:29", OK: true}),
+		"first":                         cited("Press `Ctrl+O` (tui-docs/KEYS.md:29).", trace.Citation{Ref: "tui-docs/KEYS.md:29", OK: true}),
+		"apron:?room=a&message=2 then?": cited("Press `Ctrl+O` (tui-docs/KEYS.md:29).", trace.Citation{Ref: "tui-docs/KEYS.md:29", OK: true}),
+	}}
+	cases := []Case{
+		{Ask: "apron:?room=a&message=1 this?", Linked: []string{"ada: which key: was it?", "you: Ctrl+K", "unread: it points to another chat server"}, Must: []string{`ctrl\+o`}},
+		{Ask: "first", Follow: "apron:?room=a&message=2 then?", Linked: []string{"ada: and this?"}},
+	}
+	got := Run(t.Context(), a, cases, &strings.Builder{})
+	for i, outcome := range got {
+		if len(outcome.Problems) != 0 {
+			t.Errorf("case %d: problems = %q", i+1, outcome.Problems)
+		}
+	}
+	want := []answer.Linked{{By: "ada", Text: "which key: was it?"}, {By: "you", Bot: true, Text: "Ctrl+K"}, {Unread: "it points to another chat server"}}
+	if got := a.asked[0].Linked; !slices.Equal(got, want) {
+		t.Errorf("the linked messages were given as %+v", got)
+	}
+	// They go with the message that is checked: the follow-up, if any.
+	if first, follow := a.asked[1], a.asked[2]; len(first.Linked) != 0 || !slices.Equal(follow.Linked, []answer.Linked{{By: "ada", Text: "and this?"}}) {
+		t.Errorf("with a follow-up: the first had %+v, the follow-up %+v", first.Linked, follow.Linked)
+	}
+}
+
 func TestLoad(t *testing.T) {
 	dir := t.TempDir()
 	write := func(content string) string {
@@ -120,14 +164,15 @@ func TestLoad(t *testing.T) {
 		}
 		return path
 	}
-	cases, err := Load(write("[[case]]\nask = \"a?\"\nmust = [\"x\"]\ncite = [\"docs/\"]\n\n[[case]]\nask = \"b?\"\nfollow = \"c?\"\nno_cite = true\nmax_calls = 2\n"))
-	if err != nil || len(cases) != 2 || cases[0].Must[0] != "x" || cases[1].Follow != "c?" || !cases[1].NoCite || cases[1].MaxCalls != 2 {
+	cases, err := Load(write("[[case]]\nask = \"a?\"\nmust = [\"x\"]\ncite = [\"docs/\"]\n\n[[case]]\nask = \"b?\"\nfollow = \"c?\"\nno_cite = true\nmax_calls = 2\nmax_words = 60\n"))
+	if err != nil || len(cases) != 2 || cases[0].Must[0] != "x" || cases[1].Follow != "c?" || !cases[1].NoCite || cases[1].MaxCalls != 2 || cases[1].MaxWords != 60 {
 		t.Errorf("Load = %+v, %v", cases, err)
 	}
 	for name, content := range map[string]string{
 		"no cases": "", "no ask": "[[case]]\nmust = [\"x\"]\n", "a bad pattern": "[[case]]\nask = \"a\"\nmust = [\"(\"]\n",
 		"an unknown key":      "[[case]]\nask = \"a\"\nmusts = [\"x\"]\n",
 		"talk by no one":      "[[case]]\nask = \"a\"\nsaid = [\"just words\"]\n",
+		"a link to no one's":  "[[case]]\nask = \"a\"\nlinked = [\"just words\"]\n",
 		"a pass that is sure": "[[case]]\nask = \"a\"\npass = true\n",
 	} {
 		if _, err := Load(write(content)); err == nil {

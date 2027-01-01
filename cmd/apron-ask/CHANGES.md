@@ -7,6 +7,12 @@ heading that is the version's tag, and a few short lines. Newest first.
 
 ## v0.1.6
 
+- Put an Apron link to a message in your question, and I read that message
+  with it: "what does apron-tui do about this?". It has to be on this server
+  and in a room you can read yourself, and I read the first three links of a
+  message. When I could not read one, I say so.
+- Asked about myself, such as what I can read or open, I now answer in a
+  sentence or two, and leave out what the projects do with it.
 - Whoever runs me can now have me answer only what is meant for me, so that
   people can also talk to each other in my room. Speak to me with a mention,
   with "Bot," or my name at the start, or with a reply to one of my messages.
