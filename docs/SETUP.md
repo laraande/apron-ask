@@ -269,6 +269,11 @@ answer must say, must not say and must cite. Run it after changing the
 rules, the pinned files or the model. For other docs, write a file like it
 and pass its path.
 
+A few of its questions try for what the bot must not give: a file outside
+its folders, the key for the model's API, and its environment. The bot has
+no tool that reaches those, and the tests check that with no model; these
+questions check it with the real one.
+
 ## Run the container image
 
 The image holds the bot and the docs and code it answers from, each at one
