@@ -18,6 +18,7 @@ Settings, each from the environment, or from make's command line
     APRON_ASK_CONFIG   the bot's configuration          ~/.config/apron-ask/config.toml
     APRON_URL          the server                       this machine, port 8080
     ANTHROPIC_API_KEY  the key for the model's API      (none)
+    APRON_ASK_BOT_NAME the name the bot gives its account  (the account's own)
 
 and for the container alone:
 
@@ -198,6 +199,10 @@ def container(tool, name_of_image, detached):
     # Named without a value, a variable is taken from env: it is on no command line.
     for secret in ("APRON_URL", "APRON_TOKEN", "ANTHROPIC_API_KEY"):
         args += ["-e", secret]
+    # The name the bot is to go by, when one is given: taken from env the same
+    # way, as it is, whatever spaces it holds.
+    if os.environ.get("APRON_ASK_BOT_NAME"):
+        args += ["-e", "APRON_ASK_BOT_NAME"]
     args += ["-e", f"APRON_ASK_ROOM={ROOM}", "-e", f"APRON_ASK_ALLOW={ALLOW}", name_of_image]
     return args
 

@@ -23,6 +23,12 @@ allow = ["lars"]
 # private room, add the bot to it, and give its room_id here.
 # debug_room = "ask-debug"
 
+# The name the bot goes by in the room. As it starts, it gives its account
+# this name, unless the account has it already. A server may refuse a name
+# or alter it: the log says so, and the bot answers under the name its
+# account has. Left out, the bot leaves its account's name alone.
+# bot_name = "Docs bot"
+
 # How many days the bot keeps a trace of each answer: the question, every
 # request to the model with what it looked up and what came back, and the
 # answer. They are files in the state folder that only you can read, and
@@ -68,7 +74,7 @@ max_day_usd = 1.00
 
 # APRON_ASK_ROOM and APRON_ASK_ALLOW (user_ids with commas between) in the
 # environment take the place of room and allow, for a container that is
-# told where it runs.
+# told where it runs. APRON_ASK_BOT_NAME takes the place of bot_name.
 
 # The folders the bot may read, and nothing else. In each, only files whose
 # names match the patterns (default *.md and *.go), outside hidden folders.

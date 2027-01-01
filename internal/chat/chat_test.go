@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -73,6 +74,8 @@ type world struct {
 	// version and news, if set, are the version the bot runs as and what
 	// it says is new in it.
 	version, news string
+	// name, if set, is the name the bot is to give its account.
+	name string
 	// answerer, if set, answers in place of the canned one.
 	answerer answer.Answerer
 	// wrap, if set, wraps each connection the bot opens.
@@ -175,6 +178,7 @@ func (w *world) startWith(url string) (*chat.Service, error) {
 	service, err := chat.Start(ctx, dial, chat.Options{
 		Version:     w.version,
 		News:        w.news,
+		Name:        w.name,
 		DebugRoom:   debugRoom,
 		Traces:      w.traces,
 		Room:        "ask",
@@ -1452,5 +1456,125 @@ func TestNewVersionIsAnnouncedOnce(t *testing.T) {
 	w.lars.Message(fromBot(reply))
 	if got := said(asked.last()); len(got) != 1 || !strings.HasPrefix(got[0], "bot: **apron-ask v0.3.0**") {
 		t.Errorf("a reply to the announcement carried %q", got)
+	}
+}
+
+// renames is a connection that counts the requests on it that change the
+// account's profile.
+type renames struct {
+	*client.Conn
+	sent *atomic.Int32
+}
+
+func (c renames) Call(ctx context.Context, method string, params any) (jsontext.Value, error) {
+	if method == "me" {
+		c.sent.Add(1)
+	}
+	return c.Conn.Call(ctx, method, params)
+}
+
+func TestBotTakesTheNameItIsGiven(t *testing.T) {
+	w := newWorld(t)
+	var sent atomic.Int32
+	w.wrap = func(conn apron.Conn) apron.Conn { return renames{conn.(*client.Conn), &sent} }
+	ask := func(text string) apron.Message {
+		t.Helper()
+		id, err := w.lars.Post(w.room, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w.lars.Message(fromBot(id))
+	}
+
+	// Given no name, the bot leaves its account's as it is.
+	first := w.start()
+	had := ask("Who are you?").From.Name
+	first.Close()
+	if had == "" || had == "Docs bot" {
+		t.Fatalf("the account's own name = %q", had)
+	}
+	if n := sent.Load(); n != 0 {
+		t.Fatalf("a bot given no name changed its profile %d times", n)
+	}
+
+	// Given one, it takes it before it says anything: the announcement of
+	// a new version is under the new name already.
+	w.name, w.version = "Docs bot", "v0.2.0"
+	second := w.start()
+	var history apron.HistoryResult
+	if err := w.lars.Call("history", apron.HistoryParams{RoomID: w.room, Limit: 50}, &history); err != nil {
+		t.Fatal(err)
+	}
+	announced := false
+	for _, m := range history.Messages {
+		if m.IsNew() && m.From.UserID == botID && strings.Contains(m.Body.Text, "apron-ask v0.2.0") {
+			announced = true
+			if m.From.Name != "Docs bot" {
+				t.Errorf("the announcement is from %q, want the new name", m.From.Name)
+			}
+		}
+	}
+	if !announced {
+		t.Fatal("no announcement of v0.2.0")
+	}
+	if got := ask("And now?").From.Name; got != "Docs bot" {
+		t.Errorf("the answer is from %q, want Docs bot", got)
+	}
+	second.Close()
+	if n := sent.Load(); n != 1 {
+		t.Fatalf("taking a name changed the profile %d times, want 1", n)
+	}
+	if !strings.Contains(w.logs.String(), `msg="took the name" name="Docs bot"`) {
+		t.Errorf("the log does not say the name was taken:\n%s", w.logs.String())
+	}
+
+	// The account has the name now, so the next start asks for nothing.
+	w.start()
+	if got := ask("Still?").From.Name; got != "Docs bot" {
+		t.Errorf("after a restart the answer is from %q", got)
+	}
+	if n := sent.Load(); n != 1 {
+		t.Errorf("a restart with the same name changed the profile again: %d times", n)
+	}
+}
+
+// noNames is a connection to a server that lets a bot change no name.
+type noNames struct{ *client.Conn }
+
+func (c noNames) Call(ctx context.Context, method string, params any) (jsontext.Value, error) {
+	if method == "me" {
+		return nil, &apron.Error{Code: apron.CodeDenied, Message: "A bot keeps the name it was given"}
+	}
+	return c.Conn.Call(ctx, method, params)
+}
+
+func TestBotAnswersWhateverBecomesOfItsName(t *testing.T) {
+	long := strings.Repeat("n", 65)
+	for name, c := range map[string]struct {
+		asked, has, logged string
+		wrap               func(apron.Conn) apron.Conn
+	}{
+		"the server refuses the name": {
+			asked: "Docs bot", has: botID, logged: `msg="the bot's name is not changed" asked="Docs bot" why="the server refused`,
+			wrap: func(conn apron.Conn) apron.Conn { return noNames{conn.(*client.Conn)} },
+		},
+		// This server cuts a name to 64 characters.
+		"the server alters the name": {
+			asked: long, has: long[:64], logged: `msg="the server gave the bot another name than the one asked for" asked=` + long + " name=" + long[:64],
+		},
+	} {
+		w := newWorld(t)
+		w.name, w.wrap = c.asked, c.wrap
+		w.start()
+		id, err := w.lars.Post(w.room, "Still answering?")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reply := w.lars.Message(fromBot(id)); reply.From.Name != c.has {
+			t.Errorf("%s: the answer is from %q, want %q", name, reply.From.Name, c.has)
+		}
+		if !strings.Contains(w.logs.String(), c.logged) {
+			t.Errorf("%s: the log does not say so:\n%s", name, w.logs.String())
+		}
 	}
 }

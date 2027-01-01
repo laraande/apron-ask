@@ -64,6 +64,12 @@ type Options struct {
 	// Empty is a build with no version, which announces nothing.
 	Version string
 	News    string
+	// Name is the name the bot gives its account (§3.3.2) as it starts,
+	// when the account has another: the choice of whoever runs the bot,
+	// and never the model's. A server may refuse a name or alter it, and
+	// the bot then answers under the name the account has. Empty leaves
+	// the account's name as it is.
+	Name string
 	// Traces, if set, keeps all that went into each answer.
 	Traces *trace.Store
 	// Answerer makes the answers.
@@ -259,6 +265,7 @@ func (s *Service) enter(ctx context.Context) error {
 		visibility = "private"
 	}
 	s.log.Info("ready", "room", s.room, "visibility", visibility, "bot", s.bot.UserID(), "allowed", len(s.options.Allow), "open_threads", len(s.store.all()))
+	s.rename(ctx)
 	s.openDebug(ctx, rooms, matches[0])
 	s.announce(ctx)
 	s.resume(ctx)
@@ -271,6 +278,29 @@ func (s *Service) enter(ctx context.Context) error {
 	}
 	s.adoptAll(ctx)
 	return nil
+}
+
+// rename gives the bot's account the name in the options (§3.3.2), unless
+// it has that name already, before the bot says anything. A server that
+// refuses the name, or that answers with another than the one asked for,
+// is only logged: the bot answers under the name its account has.
+func (s *Service) rename(ctx context.Context) {
+	want := s.options.Name
+	if want == "" || s.bot.Identity().Name == want {
+		return
+	}
+	var result struct {
+		You apron.CurrentUser `json:"you"`
+	}
+	if err := s.call(ctx, "", "me", apron.MeParams{Name: apron.To(want)}, &result); err != nil {
+		s.log.Warn("the bot's name is not changed", "asked", want, "why", errClass(err))
+		return
+	}
+	if got := result.You.Name; got != want {
+		s.log.Warn("the server gave the bot another name than the one asked for", "asked", want, "name", got)
+		return
+	}
+	s.log.Info("took the name", "name", want)
 }
 
 // maxNews bounds what an announcement says is new, in bytes: a server

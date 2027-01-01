@@ -5,6 +5,7 @@
 #   ANTHROPIC_API_KEY          the key for the model's API
 #   APRON_ASK_ROOM             the room questions are asked in
 #   APRON_ASK_ALLOW            the user_ids it answers, with commas between
+#   APRON_ASK_BOT_NAME         the name it goes by there, if not its account's
 #
 # The state folder is the one path the bot writes to: mount a volume there.
 

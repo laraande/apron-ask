@@ -115,8 +115,28 @@ what was asked while it was down, unless that is over an hour old.
 | `APRON_TOKEN` or `APRON_TOKEN_FILE` | The bot account's token, or a file that holds it, readable only by you. |
 | `ANTHROPIC_API_KEY` | The key for the model's API. |
 | `APRON_ASK_ROOM`, `APRON_ASK_ALLOW` | Take the place of `room` and `allow` in the file. `APRON_ASK_ALLOW` is user_ids with commas between. |
+| `APRON_ASK_BOT_NAME` | Takes the place of `bot_name` in the file: the name the bot goes by (see [The bot's name](#the-bots-name)). |
 
-None of these is ever logged, and none belongs in the configuration file.
+The address, the token and the key are never logged, and do not belong in
+the configuration file.
+
+### The bot's name
+
+The bot shows in the room under its account's name, which the server gave
+it. To have it go by another, set `bot_name` in the file, or
+`APRON_ASK_BOT_NAME`:
+
+```toml
+bot_name = "Docs bot"
+```
+
+As it starts, the bot gives its account that name, unless the account has it
+already, and the log says `took the name`. A server may refuse a name or
+alter it, by rules of its own for what a bot may be called. The log then
+says `the bot's name is not changed` with the server's reason, or `the
+server gave the bot another name than the one asked for`, and the bot
+answers under the name its account has. With no `bot_name`, the bot leaves
+the name alone.
 
 ### The commands
 
@@ -162,6 +182,10 @@ takes none of its local defaults: it asks for `APRON_ASK_ROOM`,
 `APRON_ASK_NAME` and `APRON_ASK_VOLUME`. Each server gets its own container
 and its own state; `make logs`, `make ctrace` and `make stop` take the same
 two names.
+
+`APRON_ASK_NAME` names the container, not the bot: what the bot is called in
+the room is `APRON_ASK_BOT_NAME` ([The bot's name](#the-bots-name)), which
+`make start` passes on when it is set.
 
 ## What it keeps
 
@@ -313,6 +337,8 @@ Ask whoever runs it for:
   `debug_room = ""` if not. In a private room it starts none (see below).
 - **Their agreement** that what is asked in that room goes to Anthropic's
   API.
+- **What the bot may be called**, if you set `bot_name`: a server can have
+  rules for a bot's name.
 - **How they would switch it off**: revoking the token does.
 
 ## When it does not start
@@ -325,4 +351,5 @@ Ask whoever runs it for:
 | `config: room is not set` | Set `room`, or `APRON_ASK_ROOM`. |
 | `no debug room: the ask room is private…` | Nothing is wrong: the bot answers, and `make ctrace` shows what each answer took. A private room the bot made could be entered by nobody else, so it makes none. To have one, make a private room, add the bot, and set `debug_room` to its room_id. |
 | It runs, and someone gets no answer | The line `ready` says how many people it answers (`allowed=`), and `not answering someone who is not on the allowlist` names, once, each person it passed over. Add their user_id to `allow`, or to `APRON_ASK_ALLOW` with commas between. |
+| `the bot's name is not changed` | The server refused `bot_name`, for the reason the line gives. The bot answers under the name its account has; choose a name the server takes, or leave `bot_name` out. |
 | A sign-in that is refused | The token is wrong or has expired. On a local aprond, a restart writes a new one to the token file. |

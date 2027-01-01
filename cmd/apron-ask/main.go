@@ -214,6 +214,7 @@ func run() int {
 		SessionIdle:    cfg.SessionIdle,
 		FollowUp:       cfg.FollowUp,
 		DebugRoom:      cfg.DebugRoom,
+		Name:           cfg.BotName,
 		Traces:         traces,
 		Answerer:       answerer,
 		Log:            log,
