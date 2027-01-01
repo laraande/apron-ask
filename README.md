@@ -16,6 +16,10 @@ and reads whatever folders it is given.
 - For a longer conversation, start a thread on the answer. The bot joins it
   and answers every message of yours there, with no mention. Leaving the
   thread ends the conversation; so does a day without an answer.
+- In a room where people also talk to each other, it can be set to answer
+  only what is meant for it: a mention, "Bot, what do you think?", or a
+  reply to it. It then reads what was said in the room just before, and
+  stays silent after a remark that needs no answer.
 - It answers with Claude Haiku 5.5 from the folders in its configuration,
   through three tools that list, search and read inside them and do nothing
   else. Answers cite `path:line`, and the bot checks that each reference

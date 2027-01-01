@@ -64,6 +64,13 @@ type Options struct {
 	// Empty is a build with no version, which announces nothing.
 	Version string
 	News    string
+	// Addressed makes the bot answer, in the ask room, only what is meant
+	// for it (addressed.go): a room where the people it answers also talk
+	// to each other. It is then given what they said before a message
+	// (answer.Request.Around). Not set, it answers every message of
+	// theirs there. In a thread of its own it answers every message
+	// either way.
+	Addressed bool
 	// Name is the name the bot gives its account (§3.3.2) as it starts,
 	// when the account has another: the choice of whoever runs the bot,
 	// and never the model's. A server may refuse a name or alter it, and
@@ -266,7 +273,11 @@ func (s *Service) enter(ctx context.Context) error {
 	if matches[0].Private {
 		visibility = "private"
 	}
-	s.log.Info("ready", "room", s.room, "visibility", visibility, "bot", s.bot.UserID(), "allowed", len(s.options.Allow), "open_threads", len(s.store.all()))
+	answers := "all"
+	if s.options.Addressed {
+		answers = "addressed"
+	}
+	s.log.Info("ready", "room", s.room, "visibility", visibility, "bot", s.bot.UserID(), "allowed", len(s.options.Allow), "answers", answers, "open_threads", len(s.store.all()))
 	s.rename(ctx)
 	s.openDebug(ctx, rooms, matches[0])
 	s.announce(ctx)
@@ -481,8 +492,9 @@ func (s *Service) onMessage(ctx context.Context, b *bot.Bot, m apron.Message) {
 		if !b.Live(m) && s.answeredBefore(ctx, m) {
 			return
 		}
-		if b.Live(m) {
-			// The moment for a reaction has passed for one read on catching up.
+		if b.Live(m) && (!s.options.Addressed || debugRequest(m.Body.Text) || s.spokenTo(ctx, m)) {
+			// The moment for a reaction has passed for one read on catching
+			// up, and a message that may not be for the bot gets none.
 			if err := s.call(ctx, "react-"+m.MessageID.String(), "reactions", &apron.ReactionsParams{MessageID: m.MessageID, Emojis: []string{"👀"}}, nil); err != nil {
 				s.log.Warn("reacting", "message", m.MessageID.String(), "error", errClass(err))
 			}
@@ -592,8 +604,25 @@ func (s *Service) answer(ctx context.Context, roomID string, m apron.Message) {
 		return
 	}
 	log := s.log.With("room", roomID, "message", m.MessageID.String(), "asker", m.From.UserID)
-	if err := s.bot.Typing(ctx, roomID, 30*time.Second); err != nil {
-		log.Debug("showing typing", "error", errClass(err))
+	// Where people also talk to each other, the message may be no one's
+	// to answer, or the model's to weigh.
+	weighed, unsure := roomID == s.room && s.options.Addressed, false
+	var room []apron.Message
+	if weighed {
+		room = s.latest(ctx)
+		if !s.spokenTo(ctx, m) {
+			if !s.named(m.Body.Text) && s.carried(ctx, room, m) == 0 {
+				log.Debug("not meant for the bot")
+				s.answered(roomID, session, m)
+				return
+			}
+			unsure = true
+		}
+	}
+	if !unsure {
+		if err := s.bot.Typing(ctx, roomID, 30*time.Second); err != nil {
+			log.Debug("showing typing", "error", errClass(err))
+		}
 	}
 	if roomID != s.room && session.Answered == 0 && m.ReplyTo.MessageID != 0 {
 		// A thread's first post replies to what the thread continues. Where
@@ -601,10 +630,47 @@ func (s *Service) answer(ctx context.Context, roomID string, m apron.Message) {
 		session.Root = int64(m.ReplyTo.MessageID)
 	}
 	started := time.Now()
-	result, failed := s.options.Answerer.Answer(ctx, answer.Request{
-		Room: roomID, Asker: m.From.UserID, Text: m.Body.Text, Prior: s.prior(ctx, roomID, session, m),
-	})
+	request := answer.Request{Room: roomID, Asker: m.From.UserID, Text: m.Body.Text, Prior: s.prior(ctx, roomID, session, m), Unsure: unsure}
+	if weighed {
+		request.Around = s.around(ctx, room, m, request.Prior)
+	}
+	result, failed := s.options.Answerer.Answer(ctx, request)
 	took := time.Since(started)
+	// keep saves the trace, with the message the answer was posted as.
+	keep := func(answerID string) {
+		if s.options.Traces == nil {
+			return
+		}
+		record := trace.Record{Question: m.Body.Text}
+		if result.Trace != nil {
+			record = *result.Trace
+		}
+		record.ID, record.Time, record.Room, record.Thread, record.Asker = m.MessageID.String(), started, roomID, roomID != s.room, m.From.UserID
+		record.Answer, record.AnswerID, record.Seconds, record.Pass = result.Text, answerID, took.Seconds(), answerID == ""
+		if failed != nil && record.Error == "" {
+			record.Error = failed.Error()
+		}
+		result.Trace = &record
+		if err := s.options.Traces.Save(record); err != nil {
+			log.Error("saving the trace", "error", err.Error())
+			result.Trace = nil
+		}
+	}
+	if result.Pass || unsure && failed != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		// Nothing is posted under a message that was not for the bot, or
+		// that may not have been and could not be weighed.
+		if failed != nil {
+			log.Error("weighing a message", "error", failed.Error())
+		}
+		result.Text = ""
+		s.answered(roomID, session, m)
+		log.Info("passed on", "seconds", fmt.Sprintf("%.1f", took.Seconds()))
+		keep("")
+		return
+	}
 	if failed != nil {
 		if ctx.Err() != nil {
 			return
@@ -621,22 +687,7 @@ func (s *Service) answer(ctx context.Context, roomID string, m apron.Message) {
 	}
 	s.answered(roomID, session, m)
 	log.Info("answered", "thread", roomID != s.room, "seconds", fmt.Sprintf("%.1f", took.Seconds()))
-	if s.options.Traces != nil {
-		record := trace.Record{Question: m.Body.Text}
-		if result.Trace != nil {
-			record = *result.Trace
-		}
-		record.ID, record.Time, record.Room, record.Thread, record.Asker = m.MessageID.String(), started, roomID, roomID != s.room, m.From.UserID
-		record.Answer, record.AnswerID, record.Seconds = result.Text, posted.MessageID.String(), took.Seconds()
-		if failed != nil && record.Error == "" {
-			record.Error = failed.Error()
-		}
-		result.Trace = &record
-		if err := s.options.Traces.Save(record); err != nil {
-			log.Error("saving the trace", "error", err.Error())
-			result.Trace = nil
-		}
-	}
+	keep(posted.MessageID.String())
 	s.report(ctx, roomID, m, posted.MessageID, result, took, failed)
 }
 
@@ -933,7 +984,9 @@ func (s *Service) resume(ctx context.Context) {
 			if int64(m.MessageID) <= after || replied[m.MessageID] || debugRequest(m.Body.Text) || !s.allowed(ctx, m) || s.tooOld(m) {
 				continue
 			}
-			s.log.Info("answering what was left unanswered", "room", roomID, "message", m.MessageID.String())
+			// Where people also talk to each other, whether it is the
+			// bot's to answer is found out as it is taken up (answer).
+			s.log.Info("taking up what was left unanswered", "room", roomID, "message", m.MessageID.String())
 			s.enqueue(roomID, func() { s.answer(s.ctx, roomID, m) })
 		}
 	}

@@ -20,6 +20,7 @@ Settings, each from the environment, or from make's command line
     ANTHROPIC_API_KEY  the key for the model's API      (none)
     APRON_ASK_BOT_NAME the name the bot gives its account  (the account's own)
     APRON_ASK_DEBUG_ROOM the debug room, by id or title    (the configuration's)
+    APRON_ASK_ANSWER   all, or addressed: only what is meant for the bot  (the configuration's)
 
 and for the container alone:
 
@@ -75,6 +76,7 @@ DEPLOY_SETTINGS = (
     "APRON_ASK_ALLOW",
     "APRON_ASK_BOT_NAME",
     "APRON_ASK_DEBUG_ROOM",
+    "APRON_ASK_ANSWER",
 )
 # What it may not: these are secrets themselves.
 DEPLOY_SECRETS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "APRON_TOKEN")
@@ -298,9 +300,10 @@ def container(tool, name_of_image, detached):
     # Named without a value, a variable is taken from env: it is on no command line.
     for secret in ("APRON_URL", "APRON_TOKEN", "ANTHROPIC_API_KEY"):
         args += ["-e", secret]
-    # The name the bot is to go by and its debug room, when one is given:
-    # taken from env the same way, as it is, whatever spaces it holds.
-    for given in ("APRON_ASK_BOT_NAME", "APRON_ASK_DEBUG_ROOM"):
+    # The name the bot is to go by, its debug room and which messages it
+    # answers, when one is given: taken from env the same way, as it is,
+    # whatever spaces it holds.
+    for given in ("APRON_ASK_BOT_NAME", "APRON_ASK_DEBUG_ROOM", "APRON_ASK_ANSWER"):
         if os.environ.get(given):
             args += ["-e", given]
     args += ["-e", f"APRON_ASK_ROOM={ROOM}", "-e", f"APRON_ASK_ALLOW={ALLOW}", name_of_image]

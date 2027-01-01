@@ -124,6 +124,7 @@ what was asked while it was down, unless that is over an hour old.
 | `APRON_ASK_ROOM`, `APRON_ASK_ALLOW` | Take the place of `room` and `allow` in the file. `APRON_ASK_ALLOW` is user_ids with commas between. |
 | `APRON_ASK_BOT_NAME` | Takes the place of `bot_name` in the file: the name the bot goes by (see [The bot's name](#the-bots-name)). |
 | `APRON_ASK_DEBUG_ROOM` | Takes the place of `debug_room` in the file: the debug room, by its room_id or its title (see [A debug room beside a private room](#a-debug-room-beside-a-private-room)). |
+| `APRON_ASK_ANSWER` | Takes the place of `answer` in the file: `all`, or `addressed` (see [Which messages it answers](#which-messages-it-answers)). |
 
 The address, the token and the key are never logged, and do not belong in
 the configuration file.
@@ -145,6 +146,40 @@ says `the bot's name is not changed` with the server's reason, or `the
 server gave the bot another name than the one asked for`, and the bot
 answers under the name its account has. With no `bot_name`, the bot leaves
 the name alone.
+
+### Which messages it answers
+
+In a room that is only for asking the bot, it answers every message of the
+people in `allow`. That is `answer = "all"`, and what it does when nothing
+is set. For a room where those people also talk to each other, set
+`answer` in the file, or `APRON_ASK_ANSWER`:
+
+```toml
+answer = "addressed"
+```
+
+The log's `ready` line says `answers=addressed`. The bot then sorts each
+message in the room of someone in `allow` into one of three:
+
+- **Spoken to the bot**: it mentions the bot, starts with the bot's name,
+  its user_id or "bot" and a comma or a colon, has one of them after an `@`,
+  or replies to a message of the bot's. It is answered.
+- **Maybe for the bot**: it has the bot's name or the word "bot" in it, or
+  its writer is the one the bot answered last, no longer ago than
+  `follow_up`. The model is asked, and told that it may pass. On a pass
+  nothing is posted. The trace is kept, marked `[passed on]` in the list,
+  and the request counts toward the caps like any other.
+- **Neither**: it is left alone, and goes to no model.
+
+With a message of the first two kinds the model gets the room's talk before
+it: the last twelve messages at most, none older than an hour, of the people
+in `allow` and of the bot, each cut to its first 600 bytes. What anyone else
+wrote is not among them. So more of what those people write goes to the
+model's API than in a room where every message is a question: tell them.
+
+[USING.md](USING.md#in-a-room-where-people-also-talk) says how this looks to
+someone in the room. A thread of the bot's is answered as before, every
+message.
 
 ### A debug room beside a private room
 
@@ -222,7 +257,8 @@ two names.
 
 `APRON_ASK_NAME` names the container, not the bot: what the bot is called in
 the room is `APRON_ASK_BOT_NAME` ([The bot's name](#the-bots-name)), which
-`make start` passes on when it is set, as it does `APRON_ASK_DEBUG_ROOM`.
+`make start` passes on when it is set, as it does `APRON_ASK_DEBUG_ROOM`
+and `APRON_ASK_ANSWER`.
 
 ### A deployment's settings in a file
 
@@ -249,7 +285,8 @@ APRON_ASK_ALLOW=user_1,user_2
 APRON_ASK_BOT_NAME=docs bot
 ```
 
-- **It holds those settings and `APRON_ASK_DEBUG_ROOM`, and nothing else.**
+- **It holds those settings, `APRON_ASK_DEBUG_ROOM` and `APRON_ASK_ANSWER`,
+  and nothing else.**
   No secret's value goes in it: the token stays in the file that
   `APRON_TOKEN_FILE` names, and the key comes in the environment. A file
   that sets anything else, or that others on the machine can read, is
@@ -428,7 +465,8 @@ Ask whoever runs it for:
 - **The room**, and whether the bot may start the debug room beside it. Set
   `debug_room = ""` if not. In a private room it starts none (see below).
 - **Their agreement** that what is asked in that room goes to Anthropic's
-  API.
+  API. With `answer = "addressed"` that is also what the people in `allow`
+  said there just before a question.
 - **What the bot may be called**, if you set `bot_name`: a server can have
   rules for a bot's name.
 - **How they would switch it off**: revoking the token does.

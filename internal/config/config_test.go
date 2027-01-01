@@ -162,6 +162,24 @@ func TestRoomAndAllowFromTheEnvironment(t *testing.T) {
 	if _, err = Load(path, env(map[string]string{"APRON_ASK_DEBUG_ROOM": "Ask"})); err == nil {
 		t.Error("the ask room loaded as its own debug room")
 	}
+	// Which messages it answers is the file's, or the environment's in
+	// its place: all of them, unless told otherwise.
+	if c, err = Load(path, env(nil)); err != nil || c.Addressed {
+		t.Errorf("answer by default: addressed = %v, %v", c.Addressed, err)
+	}
+	if c, err = Load(path, env(map[string]string{"APRON_ASK_ANSWER": " addressed "})); err != nil || !c.Addressed {
+		t.Errorf("answer from the environment: addressed = %v, %v", c.Addressed, err)
+	}
+	path = write(t, "config.toml", "room = \"ask\"\nallow = [\"lars\"]\nstate_dir = \"/tmp/x\"\nanswer = \"addressed\"\n", 0o600)
+	if c, err = Load(path, env(nil)); err != nil || !c.Addressed {
+		t.Errorf("answer from the file: addressed = %v, %v", c.Addressed, err)
+	}
+	if c, err = Load(path, env(map[string]string{"APRON_ASK_ANSWER": "all"})); err != nil || c.Addressed {
+		t.Errorf("answer from the environment over the file: addressed = %v, %v", c.Addressed, err)
+	}
+	if _, err = Load(path, env(map[string]string{"APRON_ASK_ANSWER": "mentions"})); err == nil || !strings.Contains(err.Error(), "addressed") {
+		t.Errorf("an answer that is neither: %v", err)
+	}
 	for name, vars := range map[string]map[string]string{
 		"nobody to answer": {"APRON_ASK_ROOM": "help"}, "no room": {"APRON_ASK_ALLOW": "lars"}, "a system identity": {"APRON_ASK_ROOM": "help", "APRON_ASK_ALLOW": "~server"},
 	} {

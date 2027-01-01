@@ -6,7 +6,9 @@ named here are [apron-tui](https://github.com/laraande/apron-tui)'s.
 ## Ask
 
 Post your question as an ordinary message in the bot's room, which is `ask`
-unless whoever runs the bot chose another. No mention and no command.
+unless whoever runs the bot chose another. No mention and no command, unless
+the room is one where people also talk to each other
+([below](#in-a-room-where-people-also-talk)).
 
 1. The bot reacts to your message with 👀. That means it has seen the
    question and is working on it.
@@ -15,6 +17,32 @@ unless whoever runs the bot chose another. No mention and no command.
 
 The bot answers only the people on its allowlist. Anyone else gets no
 reaction and no answer.
+
+## In a room where people also talk
+
+Whoever runs the bot can set it to answer only what is meant for it, for a
+room where people also talk to each other
+([SETUP.md](SETUP.md#which-messages-it-answers)). It then works like this:
+
+- **Speak to it, and it answers.** Any of these does: a mention, its name or
+  "bot" at the start of a message with a comma or a colon ("Bot, what do you
+  think?"), `@bot` anywhere in one, or a reply to one of its messages. It
+  reacts with 👀 and answers, as above.
+- **It reads what was said before.** With your message it gets the room's
+  last messages from the hour before, twelve at most: those of the people
+  on its allowlist, and its own. So "Bot, what do you think?" is about what
+  you were just talking about. What anyone else wrote is left out.
+- **It weighs what may be for it.** A message that names it without speaking
+  to it ("maybe the bot knows"), and what you write in the 15 minutes after
+  its answer to you, may be for it or not. The model decides: a question
+  gets an answer, and a remark such as "that's good news" gets nothing, and
+  no 👀 either way. If it stays silent when you wanted an answer, speak to
+  it.
+- **The rest it leaves alone.** What people say to each other is not
+  answered, and not sent to the model unless it is among those last messages
+  before a question.
+
+In a thread of its own, the bot answers every message, as in any room.
 
 ## What an answer looks like
 
@@ -135,7 +163,7 @@ what is new in it.
 
 | What you see | Why |
 | --- | --- |
-| No 👀 at all | You are not on the allowlist, the bot is not running, or you wrote somewhere other than its room or one of its threads. |
+| No 👀 at all | You are not on the allowlist, the bot is not running, or you wrote somewhere other than its room or one of its threads. Where it answers only what is meant for it, your message did not speak to it: see [In a room where people also talk](#in-a-room-where-people-also-talk). |
 | 👀 and then nothing | The bot stopped while answering. It answers when it is started again, unless the question is by then over an hour old. |
 | _Today's budget for answers is used up. Ask again tomorrow._ | The bot's spending limit for the day is reached. |
 | _I am getting questions faster than I answer them. Ask again in a minute._ | The limit of questions per minute is reached. |
@@ -160,4 +188,7 @@ what is new in it.
   room, everyone on the server can read them.
 - Your messages in the room's threads, and the excerpts of docs and code the
   bot reads to answer, are sent to Anthropic's API.
+- Where the bot answers only what is meant for it, the last messages before
+  a question go there with it: those of the people on its allowlist, also
+  when they were written to each other and not to the bot.
 - Whoever runs the bot can read the trace of each answer for 14 days.

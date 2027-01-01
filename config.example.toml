@@ -54,6 +54,17 @@ max_question_age = "1h"
 # a reply or a thread continues a conversation.
 # follow_up = "15m"
 
+# Which messages in the room the bot answers. "all": every message there of
+# the people in allow, for a room that is only for asking it. "addressed":
+# only what is meant for it, for a room where those people also talk to each
+# other. A mention, its name or "bot" at the start of a message ("Bot, what
+# do you think?"), "@bot", or a reply to one of its messages is answered.
+# The model is asked about a message that only names it, and about what the
+# person it last answered writes within follow_up, and may pass on it. With
+# each, the model reads the room's last messages of the people in allow.
+# APRON_ASK_ANSWER in the environment takes the place of this.
+# answer = "all"
+
 # The model, and the most it may cost: per question, and per day, in US
 # dollars. The prices of claude-haiku-5-5 are built in; for another model
 # set [price], in dollars per million tokens.

@@ -213,6 +213,7 @@ func run() int {
 		MaxQuestionAge: cfg.MaxQuestionAge,
 		SessionIdle:    cfg.SessionIdle,
 		FollowUp:       cfg.FollowUp,
+		Addressed:      cfg.Addressed,
 		DebugRoom:      cfg.DebugRoom,
 		Name:           cfg.BotName,
 		Traces:         traces,
@@ -301,6 +302,9 @@ func showTrace(traces *trace.Store, args []string) int {
 			}
 			if r.Error != "" {
 				flags += " [failed]"
+			}
+			if r.Pass {
+				flags += " [passed on]"
 			}
 			question, _, _ := strings.Cut(strings.TrimSpace(r.Question), "\n")
 			if len(question) > 60 {
