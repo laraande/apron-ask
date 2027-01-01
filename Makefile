@@ -3,8 +3,9 @@
 # Anything with more to it than one command is in scripts/dev.py, which
 # starts every program from a list of arguments and never through a shell.
 # Its settings are listed at its top, and can be given here:
-# `make start APRON_ASK_ROOM=help`. What asks the model reads
-# ANTHROPIC_API_KEY from the environment of the make command.
+# `make start APRON_ASK_ROOM=help`, or kept in a deployment's file and named:
+# `make restart DEPLOY=demo`. What asks the model reads ANTHROPIC_API_KEY
+# from the environment of the make command.
 
 DEV := python3 -I -B scripts/dev.py
 
@@ -12,18 +13,23 @@ DEV := python3 -I -B scripts/dev.py
 # and the same for `make ctrace`.
 ARGS ?=
 
+# The version to make: `make release VERSION=v0.2.0`.
+VERSION ?=
+
 .DEFAULT_GOAL := help
-.PHONY: help check test vuln build server run tokens eval trace image start foreground stop restart logs status ctrace bump
+.PHONY: help check test vuln build server run tokens eval trace image smoke start foreground stop restart logs status ctrace bump ready release
 
 help: ## List these commands
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  make %-11s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 	@echo
 	@echo "From source, in two terminals:  make server   then   make run"
 	@echo "As a container:                 make start, make logs, make ctrace, make stop"
+	@echo "One of several containers:      the same with DEPLOY=<name>"
+	@echo "A new version:                  make bump, merge, then make release VERSION=v0.2.0"
 
 # The code.
 
-check: ## What CI checks of the code: gofmt, go vet, go test -race
+check: ## What CI checks of the code: gofmt, go vet, go test -race, the script's tests
 	@$(DEV) check
 
 test: ## The tests alone: no network, and they cost nothing
@@ -57,6 +63,9 @@ trace: ## List the answers of the bot run from source, or print one (ARGS)
 image: ## Build the image of this tree and print its name
 	@$(DEV) image
 
+smoke: ## Build the image and check it as CI does
+	@$(DEV) smoke
+
 start: ## Build the image and start it as a container in the background
 	@$(DEV) start
 
@@ -78,5 +87,13 @@ status: ## Say whether the container runs, and from which image
 ctrace: ## List the container's answers, or print one (ARGS)
 	@$(DEV) ctrace $(ARGS)
 
+# A new version.
+
 bump: ## Move deploy/sources.env to the newest docs and code
 	@deploy/bump.sh
+
+ready: ## Say whether main can be released as VERSION; changes nothing
+	@$(DEV) ready $(VERSION)
+
+release: ## Tag main as VERSION, signed, push the tag, build and check the image
+	@$(DEV) release $(VERSION)
