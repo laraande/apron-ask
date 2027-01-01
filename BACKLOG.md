@@ -49,3 +49,24 @@ asked about.
 - `APRON_ASK_DEBUG_ROOM` beside `APRON_ASK_ROOM`, for a container.
 - Taking the room up when the bot is added to it while it runs. Today it
   leaves a room it is added to, so the bot is stopped, added, and started.
+
+## The bot reading its token file again when it signs in
+
+Built and set aside 2027-01-01, for a server that gives a bot tokens of a
+day or a week and a renewal key.
+
+**What it is.** With `APRON_TOKEN_FILE`, the bot reads the file at each
+sign-in, and after a refusal waits a moment for another token there.
+Whoever renews the token writes the file, and the bot goes on without a
+restart.
+
+**Why not.** A container would have to see the file change. Where a
+container gets its secrets from the environment when it starts, as with
+`make start` and on ECS, a new token reaches it only by a restart. So a
+restart is the renewal everywhere: `make renew` gets the token, keeps it,
+and restarts the container, and the bot stays as it is.
+
+**What it would take.** The sign-in itself is small (the token read in the
+dialer, one more try after a refusal, then the end as today). The work is
+in getting a file into a running container that something outside can
+write: a volume shared with whatever renews, on each place it runs.

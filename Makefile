@@ -17,7 +17,7 @@ ARGS ?=
 VERSION ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help check test vuln build server run tokens eval trace image smoke start foreground stop restart logs status ctrace bump ready release
+.PHONY: help check test vuln build server run tokens eval trace image smoke start foreground stop restart renew logs status ctrace bump ready release
 
 help: ## List these commands
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  make %-11s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -77,6 +77,9 @@ stop: ## Stop the container; its state is kept
 
 restart: ## Stop the container, build, and start it again
 	@$(DEV) restart
+
+renew: ## Get the bot a new token with its renewal key, and restart the container with it
+	@$(DEV) renew
 
 logs: ## Follow the container's log (Ctrl-C leaves it running)
 	@$(DEV) logs
