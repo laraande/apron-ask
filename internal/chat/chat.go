@@ -71,6 +71,11 @@ type Options struct {
 	// theirs there. In a thread of its own it answers every message
 	// either way.
 	Addressed bool
+	// Server is the address of the bot's server, as the bot dials it. An
+	// Apron link in a question that names a server is read only when it
+	// names this one (linked.go). It is compared, and never logged or
+	// given to the model. Empty reads only links that name no server.
+	Server string
 	// Name is the name the bot gives its account (§3.3.2) as it starts,
 	// when the account has another: the choice of whoever runs the bot,
 	// and never the model's. A server may refuse a name or alter it, and
@@ -634,6 +639,7 @@ func (s *Service) answer(ctx context.Context, roomID string, m apron.Message) {
 	if weighed {
 		request.Around = s.around(ctx, room, m, request.Prior)
 	}
+	request.Linked = s.linked(ctx, m)
 	result, failed := s.options.Answerer.Answer(ctx, request)
 	took := time.Since(started)
 	// keep saves the trace, with the message the answer was posted as.
@@ -894,11 +900,17 @@ func (s *Service) startedOn(ctx context.Context, title string) int64 {
 
 // message returns a message of the ask room, as it was first posted.
 func (s *Service) message(ctx context.Context, id apron.LogID) (apron.Message, bool) {
+	return s.messageIn(ctx, s.room, id)
+}
+
+// messageIn is the message with an id in a room that the bot may see,
+// when it is one with text.
+func (s *Service) messageIn(ctx context.Context, roomID string, id apron.LogID) (apron.Message, bool) {
 	if id == 0 {
 		return apron.Message{}, false
 	}
 	var history apron.HistoryResult
-	if err := s.call(ctx, "", "history", apron.HistoryParams{RoomID: s.room, After: apron.At(id), Before: apron.At(id)}, &history); err != nil {
+	if err := s.call(ctx, "", "history", apron.HistoryParams{RoomID: roomID, After: apron.At(id), Before: apron.At(id)}, &history); err != nil {
 		return apron.Message{}, false
 	}
 	for _, m := range history.Messages {

@@ -44,6 +44,27 @@ room where people also talk to each other
 
 In a thread of its own, the bot answers every message, as in any room.
 
+## Ask about a message
+
+Put an Apron link to a message in your question, and the bot reads that
+message with it: "What does apron-tui do about this?", with a link to where
+someone describes the problem. In apron-tui, `Copy link to message` in a
+message's menu puts the link on your clipboard.
+
+- **Which messages it reads.** One on the server the bot is on, in a room
+  that you can read yourself: a public room, or a private one that you and
+  the bot are both in. Who wrote the message does not matter. You could have
+  pasted its text, and the link saves you that.
+- **What it does not read.** A message on another server, one in a room that
+  is closed to you or to the bot, and anything but the one message: not the
+  talk around it, not a room or a person that a link points to, and no web
+  address. It then says that it could not read the link, and does not guess.
+- **How much.** The first three links of a message, and of a long message
+  its first 4000 bytes.
+- **Only with the question that has the link.** In a later message of the
+  same conversation the bot has its earlier answer and not the linked
+  message: link it again when it should read it again.
+
 ## What an answer looks like
 
 - It is short: the rules it works under ask for under 15 lines, and never
@@ -191,4 +212,7 @@ what is new in it.
 - Where the bot answers only what is meant for it, the last messages before
   a question go there with it: those of the people on its allowlist, also
   when they were written to each other and not to the bot.
-- Whoever runs the bot can read the trace of each answer for 14 days.
+- A message that your question links to goes there too, whoever wrote it and
+  whichever room it is in ([Ask about a message](#ask-about-a-message)).
+- Whoever runs the bot can read the trace of each answer for 14 days, with
+  the linked messages it read for it.

@@ -506,7 +506,11 @@ Ask whoever runs it for:
   `debug_room = ""` if not. In a private room it starts none (see below).
 - **Their agreement** that what is asked in that room goes to Anthropic's
   API. With `answer = "addressed"` that is also what the people in `allow`
-  said there just before a question.
+  said there just before a question. And it is any message on their server
+  that one of those people links to in a question and can read themselves,
+  whoever wrote it and whichever room it is in: the bot reads it with the
+  question ([USING.md](USING.md#ask-about-a-message)). There is no setting
+  that turns this off.
 - **What the bot may be called**, if you set `bot_name`: a server can have
   rules for a bot's name.
 - **How they would switch it off**: revoking the token does.

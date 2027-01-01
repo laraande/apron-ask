@@ -45,7 +45,11 @@ type Case struct {
 	// first, each as "who: text": who is a user_id, or "you" for the bot.
 	// As is the user_id the message is asked as; "eval" when not set.
 	Said []string `toml:"said"`
-	As   string   `toml:"as"`
+	// Linked are the messages that the Apron links of the message that is
+	// checked point to, in the order of the links, each as "who: text",
+	// or as "unread: why" for one the bot did not read.
+	Linked []string `toml:"linked"`
+	As     string   `toml:"as"`
 	// Unsure asks the message that is checked as one that may not be for
 	// the bot. Pass says that passing on it is right, and nothing else
 	// is then looked at; without Pass, passing on it is wrong.
@@ -55,6 +59,22 @@ type Case struct {
 
 // said is the room's talk of a case, and whether each line names who
 // said it.
+func (c Case) linked() ([]answer.Linked, bool) {
+	var found []answer.Linked
+	for _, line := range c.Linked {
+		who, text, ok := strings.Cut(line, ": ")
+		switch {
+		case !ok || strings.TrimSpace(who) == "" || strings.ContainsAny(who, " \t"):
+			return nil, false
+		case who == "unread":
+			found = append(found, answer.Linked{Unread: text})
+		default:
+			found = append(found, answer.Linked{By: who, Bot: who == "you", Text: text})
+		}
+	}
+	return found, true
+}
+
 func (c Case) said() ([]answer.Said, bool) {
 	var lines []answer.Said
 	for _, line := range c.Said {
@@ -88,6 +108,9 @@ func Load(path string) ([]Case, error) {
 		}
 		if _, ok := c.said(); !ok {
 			return nil, fmt.Errorf("eval: case %d (%s): each line of said is \"who: text\"", i+1, c.Ask)
+		}
+		if _, ok := c.linked(); !ok {
+			return nil, fmt.Errorf("eval: case %d (%s): each line of linked is \"who: text\" or \"unread: why\"", i+1, c.Ask)
 		}
 		if c.Pass && !c.Unsure {
 			return nil, fmt.Errorf("eval: case %d (%s): only a message asked as unsure can be passed on", i+1, c.Ask)
@@ -178,14 +201,15 @@ func Run(ctx context.Context, a answer.Answerer, cases []Case, w io.Writer) []Ou
 		// The room's talk, and that the message may not be for the bot,
 		// go with the message that is checked: the follow-up, if any.
 		room, _ := c.said()
+		links, _ := c.linked()
 		if c.Follow == "" {
-			request.Around, request.Unsure = room, c.Unsure
+			request.Around, request.Linked, request.Unsure = room, links, c.Unsure
 		}
 		result, err := a.Answer(ctx, request)
 		out.add(result)
 		if err == nil && c.Follow != "" {
 			request.Prior = []answer.Turn{{Text: c.Ask}, {Assistant: true, Text: result.Text}}
-			request.Text, request.Around, request.Unsure = c.Follow, room, c.Unsure
+			request.Text, request.Around, request.Linked, request.Unsure = c.Follow, room, links, c.Unsure
 			result, err = a.Answer(ctx, request)
 			out.add(result)
 		}

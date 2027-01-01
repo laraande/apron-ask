@@ -27,6 +27,10 @@ type Request struct {
 	// talk to each other in the room, so that a message such as "what do
 	// you think?" has what it is about. It is untrusted.
 	Around []Said
+	// Linked are the messages that the Apron links in the message point
+	// to, in the order of the links: what each says, or why it was not
+	// read. They are untrusted.
+	Linked []Linked
 	// Unsure is set for a message that may not be meant for the bot. The
 	// model may then pass on it: see Result.Pass.
 	Unsure bool
