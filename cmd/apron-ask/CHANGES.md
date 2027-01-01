@@ -5,6 +5,11 @@ that version there, so the people who ask it questions know what changed.
 Write a part for them, not for whoever maintains the bot: a `## <version>`
 heading that is the version's tag, and a few short lines. Newest first.
 
+## v0.1.5
+
+- Under an answer I now list a link for each reference: the lines I mean, on
+  GitHub, at the commit I read.
+
 ## v0.1.4
 
 - A 👎 on one of my answers now reaches whoever runs me in every room. In a
