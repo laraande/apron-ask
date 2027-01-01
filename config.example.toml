@@ -64,6 +64,7 @@ max_day_usd = 1.00
 # max_calls = 10             # requests to the model per question
 # questions_per_minute = 10
 # link_hosts = []            # hosts an answer may link to; others are posted as code
+# links = false              # no list of links to GitHub under an answer
 
 # [price]
 # input = 0.10

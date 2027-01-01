@@ -92,6 +92,12 @@ func TestLoadSourcesAndCaps(t *testing.T) {
 	if c.Answer.Model != DefaultModel || c.Answer.Effort != "low" || c.Answer.MaxQuestionUSD != 0.05 || c.MaxDayUSD != 2.5 || c.Answer.Price.LongAbove != 100_000 {
 		t.Errorf("answer config = %+v, day %v", c.Answer, c.MaxDayUSD)
 	}
+	if !c.Answer.Links {
+		t.Error("references are not linked in a configuration that says nothing of it")
+	}
+	if off, err := Load(write(t, "off.toml", "links = false\n"+body, 0o600), env(nil)); err != nil || off.Answer.Links {
+		t.Errorf("links = false: Links = %v, error %v", off.Answer.Links, err)
+	}
 	if len(c.Sources) != 2 || c.Sources[0].Name != "docs" || c.Sources[0].Pin[0] != "KEYS.md" || c.Sources[0].TopOnly {
 		t.Errorf("sources = %+v", c.Sources)
 	}

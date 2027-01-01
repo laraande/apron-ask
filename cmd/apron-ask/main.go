@@ -331,6 +331,9 @@ func showVersion(src *sources.Set) int {
 	for _, line := range sources.Describe(src.Commits()) {
 		fmt.Println("  " + line)
 	}
+	if linked := src.OnWeb(); len(linked) > 0 {
+		fmt.Println("  on GitHub, where a reference can be linked: " + strings.Join(linked, ", "))
+	}
 	return 0
 }
 
