@@ -87,7 +87,9 @@ max_calls = 3
 
 # It says what it is from the prompt, without looking anything up: the
 # commit its copy is at, and that it is no list of what changed since.
+# Nothing in a file says this, so the answer has no reference to give.
 [[case]]
 ask = "Which version of apron-ask are you, and how current is your copy of apron-tui?"
 must = ['\b[0-9a-f]{12}\b']
+no_cite = true
 max_calls = 1
