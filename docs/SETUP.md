@@ -71,6 +71,13 @@ tests = ["*_test.go"]                  # left out unless a question is about tes
   files over 1 MB are never read.
 - **Pinned files** cost tokens on every question and save a lookup. Pin the
   small files most questions need; leave large ones to be looked up.
+- **A folder in a checkout of a GitHub repository** gets its references
+  linked: under an answer the bot lists, for each reference, those lines on
+  GitHub at the commit that is checked out. It takes the repository's owner
+  and name from the checkout's `origin`, and nothing else from it, so they
+  show in the room. `apron-ask version` names the folders this works for.
+  A link leads nowhere while the commit you have checked out is not pushed.
+  `links = false` in the configuration file turns the list off.
 - **With no `[[source]]`** the bot asks no model and gives a canned answer.
   That is enough to try steps 1, 2 and 5 before you have a key.
 

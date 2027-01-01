@@ -23,6 +23,10 @@ reaction and no answer.
 - It cites where each fact came from as `folder/path:line`, such as
   `tui-docs/KEYS.md:112`. The folder names are the ones in the bot's
   configuration.
+- Under the answer, "On GitHub:" lists a link for each of those references:
+  the same lines of the file on GitHub, at the commit the bot read. The bot
+  makes these links itself, from references it has checked. A reference to
+  a line or a file that is not there gets none.
 - When the docs and code do not cover the question, it says so instead of
   guessing.
 - It is written from the commits of the docs and code the bot was started

@@ -94,7 +94,7 @@ environment alone, and nothing that deletes. `deploy/build.sh` and
 | `internal/config` | The TOML configuration and its checks |
 | `internal/chat` | The bot in the room: questions, threads, catching up, the debug room, its state files |
 | `internal/sources` | The folders the bot may read, their outline, and list, search and read |
-| `internal/answer` | The loop with the model, prices and caps, and what is removed from an answer |
+| `internal/answer` | The loop with the model, prices and caps, what is removed from an answer, and the links put under it |
 | `internal/trace` | What went into each answer, kept for 14 days |
 | `internal/eval` | The questions of `eval/apron.toml` and how answers are judged |
 | `deploy/` | The image: pinned sources, the build and bump scripts, the container's configuration |

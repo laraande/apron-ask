@@ -84,6 +84,7 @@ type file struct {
 	MaxCalls           int      `toml:"max_calls"`
 	QuestionsPerMinute int      `toml:"questions_per_minute"`
 	LinkHosts          []string `toml:"link_hosts"`
+	Links              *bool    `toml:"links"`
 	Price              *struct {
 		Input      float64 `toml:"input"`
 		Output     float64 `toml:"output"`
@@ -132,6 +133,9 @@ func Load(path string, getenv func(string) string) (Config, error) {
 		Answer: answer.Config{
 			Model: DefaultModel, Effort: "low", Price: answer.Haiku55,
 			MaxQuestionUSD: 0.05, MaxCalls: f.MaxCalls, PerMinute: f.QuestionsPerMinute, LinkHosts: f.LinkHosts,
+			// A reference is linked to its lines on GitHub unless the
+			// file says not to.
+			Links: f.Links == nil || *f.Links,
 		},
 		URL:   getenv("APRON_URL"),
 		Token: strings.TrimSpace(getenv("APRON_TOKEN")),
