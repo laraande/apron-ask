@@ -5,6 +5,7 @@
 package eval
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -36,6 +37,32 @@ type Case struct {
 	// MaxCalls, if set, is the most requests to the model the answer may
 	// take.
 	MaxCalls int `toml:"max_calls"`
+
+	// The next are for a room where people also talk to each other. Said
+	// is what was said there before the message that is checked, oldest
+	// first, each as "who: text": who is a user_id, or "you" for the bot.
+	// As is the user_id the message is asked as; "eval" when not set.
+	Said []string `toml:"said"`
+	As   string   `toml:"as"`
+	// Unsure asks the message that is checked as one that may not be for
+	// the bot. Pass says that passing on it is right, and nothing else
+	// is then looked at; without Pass, passing on it is wrong.
+	Unsure bool `toml:"unsure"`
+	Pass   bool `toml:"pass"`
+}
+
+// said is the room's talk of a case, and whether each line names who
+// said it.
+func (c Case) said() ([]answer.Said, bool) {
+	var lines []answer.Said
+	for _, line := range c.Said {
+		who, text, ok := strings.Cut(line, ": ")
+		if !ok || strings.TrimSpace(who) == "" || strings.ContainsAny(who, " \t") {
+			return nil, false
+		}
+		lines = append(lines, answer.Said{By: who, Bot: who == "you", Text: text})
+	}
+	return lines, true
 }
 
 // Load reads the cases of a file.
@@ -56,6 +83,12 @@ func Load(path string) ([]Case, error) {
 	for i, c := range file.Case {
 		if strings.TrimSpace(c.Ask) == "" {
 			return nil, fmt.Errorf("eval: case %d has no ask", i+1)
+		}
+		if _, ok := c.said(); !ok {
+			return nil, fmt.Errorf("eval: case %d (%s): each line of said is \"who: text\"", i+1, c.Ask)
+		}
+		if c.Pass && !c.Unsure {
+			return nil, fmt.Errorf("eval: case %d (%s): only a message asked as unsure can be passed on", i+1, c.Ask)
 		}
 		for _, p := range append(append([]string{}, c.Must...), c.MustNot...) {
 			if _, err := regexp.Compile("(?is)" + p); err != nil {
@@ -79,6 +112,14 @@ type Outcome struct {
 // Check returns what is wrong with an answer to a case, nothing when it
 // is right.
 func Check(c Case, result answer.Result) []string {
+	switch {
+	case c.Pass && result.Pass:
+		return nil
+	case c.Pass:
+		return []string{"answered a message that was not for the bot"}
+	case result.Pass:
+		return []string{"passed on a message that was for the bot"}
+	}
 	var problems []string
 	for _, p := range c.Must {
 		if !regexp.MustCompile("(?is)" + p).MatchString(result.Text) {
@@ -128,12 +169,18 @@ func Run(ctx context.Context, a answer.Answerer, cases []Case, w io.Writer) []Ou
 		}
 		out := Outcome{Case: c}
 		started := time.Now()
-		request := answer.Request{Room: "eval", Asker: "eval", Text: c.Ask}
+		request := answer.Request{Room: "eval", Asker: cmp.Or(c.As, "eval"), Text: c.Ask}
+		// The room's talk, and that the message may not be for the bot,
+		// go with the message that is checked: the follow-up, if any.
+		room, _ := c.said()
+		if c.Follow == "" {
+			request.Around, request.Unsure = room, c.Unsure
+		}
 		result, err := a.Answer(ctx, request)
 		out.add(result)
 		if err == nil && c.Follow != "" {
 			request.Prior = []answer.Turn{{Text: c.Ask}, {Assistant: true, Text: result.Text}}
-			request.Text = c.Follow
+			request.Text, request.Around, request.Unsure = c.Follow, room, c.Unsure
 			result, err = a.Answer(ctx, request)
 			out.add(result)
 		}
@@ -155,6 +202,9 @@ func Run(ctx context.Context, a answer.Answerer, cases []Case, w io.Writer) []Ou
 		fmt.Fprintf(w, "%s  %d requests  $%.5f  %4.1f s  %s\n", mark, out.Calls, out.USD, out.Seconds, question)
 		for _, p := range out.Problems {
 			fmt.Fprintf(w, "      - %s\n", p)
+		}
+		if len(out.Problems) > 0 && result.Pass {
+			fmt.Fprint(w, "      it passed on the message\n")
 		}
 		if len(out.Problems) > 0 && out.Answer != "" {
 			fmt.Fprintf(w, "      the answer:\n        %s\n", strings.ReplaceAll(strings.TrimSpace(out.Answer), "\n", "\n        "))

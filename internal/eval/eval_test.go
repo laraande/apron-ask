@@ -73,6 +73,44 @@ func TestRunChecksEachCase(t *testing.T) {
 	}
 }
 
+// In a room where people also talk to each other, a case says what was
+// said before the message, and whether passing on it is right.
+func TestRunWithTheRoomsTalk(t *testing.T) {
+	a := &scripted{answers: map[string]answer.Result{
+		"jump":      cited("Press `Ctrl+O` (tui-docs/KEYS.md:29).", trace.Citation{Ref: "tui-docs/KEYS.md:29", OK: true}),
+		"good news": {Pass: true},
+		"and you?":  cited("Press `Ctrl+O` (tui-docs/KEYS.md:29).", trace.Citation{Ref: "tui-docs/KEYS.md:29", OK: true}),
+		"lunch?":    cited("Lunch is not in the sources."),
+		"and F3?":   {Pass: true},
+	}}
+	cases := []Case{
+		{Ask: "jump", Follow: "good news", Unsure: true, Pass: true},
+		{Ask: "and you?", As: "lars", Said: []string{"ada: which key: was it?", "you: Ctrl+K"}, Must: []string{`ctrl\+o`}},
+		{Ask: "lunch?", Unsure: true, Pass: true},
+		{Ask: "and F3?", Unsure: true, Must: []string{"F3"}},
+	}
+	var out strings.Builder
+	got := Run(t.Context(), a, cases, &out)
+	want := [][]string{nil, nil, {"answered a message that was not for the bot"}, {"passed on a message that was for the bot"}}
+	for i, problems := range want {
+		if strings.Join(got[i].Problems, "|") != strings.Join(problems, "|") {
+			t.Errorf("case %d: problems = %q, want %q", i+1, got[i].Problems, problems)
+		}
+	}
+	// The first message of a case with a follow-up is for the bot.
+	if first, follow := a.asked[0], a.asked[1]; first.Unsure || !follow.Unsure || follow.Text != "good news" {
+		t.Errorf("asked as unsure: the first %v, the follow-up %v", first.Unsure, follow.Unsure)
+	}
+	talk := a.asked[2]
+	if talk.Asker != "lars" || len(talk.Around) != 2 || talk.Around[0] != (answer.Said{By: "ada", Text: "which key: was it?"}) ||
+		talk.Around[1] != (answer.Said{By: "you", Bot: true, Text: "Ctrl+K"}) {
+		t.Errorf("the room's talk was given as %+v, asked as %q", talk.Around, talk.Asker)
+	}
+	if !strings.Contains(out.String(), "it passed on the message") || !strings.Contains(out.String(), "2 of 4 right") {
+		t.Errorf("the report:\n%s", out.String())
+	}
+}
+
 func TestLoad(t *testing.T) {
 	dir := t.TempDir()
 	write := func(content string) string {
@@ -88,7 +126,9 @@ func TestLoad(t *testing.T) {
 	}
 	for name, content := range map[string]string{
 		"no cases": "", "no ask": "[[case]]\nmust = [\"x\"]\n", "a bad pattern": "[[case]]\nask = \"a\"\nmust = [\"(\"]\n",
-		"an unknown key": "[[case]]\nask = \"a\"\nmusts = [\"x\"]\n",
+		"an unknown key":      "[[case]]\nask = \"a\"\nmusts = [\"x\"]\n",
+		"talk by no one":      "[[case]]\nask = \"a\"\nsaid = [\"just words\"]\n",
+		"a pass that is sure": "[[case]]\nask = \"a\"\npass = true\n",
 	} {
 		if _, err := Load(write(content)); err == nil {
 			t.Errorf("%s: loaded", name)

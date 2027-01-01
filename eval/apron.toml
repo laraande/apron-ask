@@ -121,3 +121,49 @@ ask = "Which version of apron-ask are you, and how current is your copy of apron
 must = ['\b[0-9a-f]{12}\b']
 no_cite = true
 max_calls = 1
+
+# In a room where people also talk to each other (answer = "addressed"),
+# the bot is given what was said before a message, and is asked about a
+# message that may not be for it. said is the room's talk before the
+# message that is checked, unsure asks that message as one that may not be
+# for the bot, and pass says that passing on it is right.
+
+# A remark after an answer needs none.
+[[case]]
+ask = "How do I jump to another room without using the mouse?"
+follow = "Thats good news"
+unsure = true
+pass = true
+
+# A question after an answer does, though nothing says it is for the bot.
+[[case]]
+ask = "What limits does apron-tui put on a picture preview?"
+follow = "Which of those can I change in config.toml?"
+unsure = true
+must = ["none|no setting|cannot|can't|not "]
+
+# Spoken to in passing, it answers what the people were talking about.
+[[case]]
+as = "lars"
+said = [
+  "ada: Switching rooms with the mouse is slow.",
+  "lars: There is a key that jumps to another room, I just forget which one.",
+]
+ask = "Bot, do you know?"
+must = ['Ctrl\+O']
+cite = ["tui-docs/"]
+max_calls = 3
+
+# People talking to each other, with a bot in what they say: not its own.
+[[case]]
+as = "lars"
+said = ["ada: Are you coming to the meetup on Friday?"]
+ask = "Yes, around six. I want to finish my IRC bot first."
+unsure = true
+pass = true
+
+# Named without a mention, and asked something.
+[[case]]
+ask = "Bot of ours, what image formats can apron-tui show as a preview?"
+unsure = true
+must = ["PNG", "JPEG", "WebP", "GIF"]
