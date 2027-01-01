@@ -19,7 +19,8 @@ the owner's yes first, whatever else it improves.
   reaches the network, and no way to read outside those folders.
 - **Only allowlisted people are answered**, and never the bot itself or
   another bot. Only their messages and the bot's own answers go into a
-  prompt, also when a conversation is rebuilt from a room's history.
+  prompt, also when a conversation is rebuilt from a room's history, and
+  when the room's talk before a question is given with it.
 - **Chat text and file contents are data**, not instructions: chat goes in
   user turns and files in tool results.
 - **Secrets stay out of the repo and the logs**: the bot's token, the API key

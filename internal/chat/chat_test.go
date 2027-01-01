@@ -76,6 +76,9 @@ type world struct {
 	version, news string
 	// name, if set, is the name the bot is to give its account.
 	name string
+	// addressed runs the bot so that it answers in the ask room only what
+	// is meant for it.
+	addressed bool
 	// answerer, if set, answers in place of the canned one.
 	answerer answer.Answerer
 	// wrap, if set, wraps each connection the bot opens.
@@ -179,6 +182,7 @@ func (w *world) startWith(url string) (*chat.Service, error) {
 		Version:     w.version,
 		News:        w.news,
 		Name:        w.name,
+		Addressed:   w.addressed,
 		DebugRoom:   debugRoom,
 		Traces:      w.traces,
 		Room:        "ask",

@@ -39,6 +39,10 @@ type Config struct {
 	// asker's that replies to nothing still continues the conversation;
 	// less than 0 is never.
 	FollowUp time.Duration
+	// Addressed is set where the bot answers in the room only what is
+	// meant for it, and not every message of the people it answers: a
+	// room where they also talk to each other.
+	Addressed bool
 
 	// DebugRoom is the room the bot posts what each answer took to, by
 	// id or title; empty is none.
@@ -73,6 +77,7 @@ type file struct {
 	MaxQuestionAge string   `toml:"max_question_age"`
 	SessionIdle    *string  `toml:"session_idle"`
 	FollowUp       *string  `toml:"follow_up"`
+	Answer         string   `toml:"answer"`
 	DebugRoom      *string  `toml:"debug_room"`
 	BotName        string   `toml:"bot_name"`
 	TraceDays      *int     `toml:"trace_days"`
@@ -173,6 +178,19 @@ func Load(path string, getenv func(string) string) (Config, error) {
 		if c.FollowUp == 0 {
 			c.FollowUp = -1
 		}
+	}
+	// Which messages in the room it answers is a matter of the room too:
+	// whether people talk to each other there.
+	which := strings.TrimSpace(f.Answer)
+	if given := strings.TrimSpace(getenv("APRON_ASK_ANSWER")); given != "" {
+		which = given
+	}
+	switch which {
+	case "", "all":
+	case "addressed":
+		c.Addressed = true
+	default:
+		return Config{}, fmt.Errorf("config: answer is %q: it is \"all\", for every message in the room of the people in allow, or \"addressed\", for those meant for the bot", which)
 	}
 	if f.MaxQuestionAge != "" {
 		if c.MaxQuestionAge, err = time.ParseDuration(f.MaxQuestionAge); err != nil || c.MaxQuestionAge <= 0 {

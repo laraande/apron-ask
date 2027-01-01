@@ -59,6 +59,7 @@ class Deployment(unittest.TestCase):
             "APRON_ASK_ROOM='help'\n"
             "APRON_ASK_ALLOW=user_1,user_2\n"
             'APRON_ASK_BOT_NAME="docs bot; $(id) `id` $HOME"\n'
+            "APRON_ASK_ANSWER=addressed\n"
         )
         got = dev.deployment(path)
         self.assertEqual(got["APRON_URL"], ADDRESS)
@@ -67,7 +68,8 @@ class Deployment(unittest.TestCase):
         self.assertEqual(got["APRON_ASK_ALLOW"], "user_1,user_2")
         # Nothing in a value is run or expanded.
         self.assertEqual(got["APRON_ASK_BOT_NAME"], "docs bot; $(id) `id` $HOME")
-        self.assertEqual(len(got), 7)
+        self.assertEqual(got["APRON_ASK_ANSWER"], "addressed")
+        self.assertEqual(len(got), 8)
 
     def test_refuses_a_file_that_others_can_read(self):
         for mode in (0o640, 0o604, 0o660):
@@ -143,6 +145,14 @@ class Commands(unittest.TestCase):
             self.assertFalse([a for a in args if value in str(a)], args)
         for name in secrets:
             self.assertEqual(args[args.index(name) - 1], "-e")
+
+    def test_the_container_is_told_which_messages_to_answer(self):
+        with mock.patch.dict(os.environ, {"APRON_ASK_ANSWER": "addressed"}):
+            args = dev.container("podman", "apron-ask:dev", detached=True)
+        self.assertEqual(args[args.index("APRON_ASK_ANSWER") - 1], "-e")
+        with mock.patch.dict(os.environ):
+            os.environ.pop("APRON_ASK_ANSWER", None)
+            self.assertNotIn("APRON_ASK_ANSWER", dev.container("podman", "apron-ask:dev", detached=True))
 
     def test_news_is_the_part_of_one_version(self):
         changes = "# What is new\n\nHow to write it.\n\n## v0.2.0\n\n- Two.\n  More.\n\n## v0.1.0\n\n- One.\n"

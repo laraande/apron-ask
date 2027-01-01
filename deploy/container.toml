@@ -7,6 +7,7 @@
 #   APRON_ASK_ALLOW            the user_ids it answers, with commas between
 #   APRON_ASK_BOT_NAME         the name it goes by there, if not its account's
 #   APRON_ASK_DEBUG_ROOM       its debug room there, if not the room's name with -debug
+#   APRON_ASK_ANSWER           addressed, where people also talk to each other in the room
 #
 # The state folder is the one path the bot writes to: mount a volume there.
 

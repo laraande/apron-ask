@@ -42,6 +42,9 @@ type Record struct {
 	Context  string `json:"context,omitempty"`
 	Answer   string `json:"answer"`
 	AnswerID string `json:"answer_id,omitempty"`
+	// Pass is set when nothing was posted: the message may not have been
+	// for the bot, and was taken for one that was not.
+	Pass bool `json:"pass,omitempty"`
 
 	Version Version `json:"version"`
 	Calls   []Call  `json:"calls"`
@@ -360,7 +363,11 @@ func Format(w io.Writer, r Record, full bool) {
 			fmt.Fprintf(w, "  → %s %s  (%s)\n%s\n", t.Name, t.Input, outcome, indent(indent(clip(t.Output, 12, full))))
 		}
 	}
-	fmt.Fprintf(w, "\n── answer posted\n%s\n", indent(r.Answer))
+	if r.Pass {
+		fmt.Fprint(w, "\n── nothing posted: the bot passed on the message\n")
+	} else {
+		fmt.Fprintf(w, "\n── answer posted\n%s\n", indent(r.Answer))
+	}
 	for _, c := range r.Citations {
 		mark := "ok"
 		if !c.OK {
