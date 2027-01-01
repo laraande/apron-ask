@@ -5,6 +5,15 @@ that version there, so the people who ask it questions know what changed.
 Write a part for them, not for whoever maintains the bot: a `## <version>`
 heading that is the version's tag, and a few short lines. Newest first.
 
+## v0.1.6
+
+- Whoever runs me can now have me answer only what is meant for me, so that
+  people can also talk to each other in my room. Speak to me with a mention,
+  with "Bot," or my name at the start, or with a reply to one of my messages.
+- There I read what was said in the room just before, so "Bot, what do you
+  think?" is about what you were discussing, and I say nothing after a
+  remark such as "that's good news".
+
 ## v0.1.5
 
 - Under an answer I now list a link for each reference: the lines I mean, on
