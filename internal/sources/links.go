@@ -21,9 +21,9 @@ var github = regexp.MustCompile(`^(?:https://(?:[^@/\s]+@)?github\.com/|ssh://gi
 	`([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9][A-Za-z0-9_.-]*?)(?:\.git)?/?$`)
 
 // near is how many lines may lie between two references to one file for
-// Joined to make one of them: less than a screen of GitHub's, so that
-// the lines it marks are still read together.
-const near = 20
+// Joined to make one of them: about a screen of GitHub's, so that the
+// lines it marks are still read together.
+const near = 40
 
 // Joined returns the good references among cites, fewer where that can
 // be: references to lines of one file that are the same, overlap or lie
