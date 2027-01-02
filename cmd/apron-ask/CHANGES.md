@@ -11,6 +11,7 @@ heading that is the version's tag, and a few short lines. Newest first.
   do next is the next step.
 - Fewer links under an answer: references to lines of one file that are
   near each other share one link, from the first line to the last.
+- I answer from a newer copy of apron-tui's docs and code.
 
 ## v0.1.7
 
