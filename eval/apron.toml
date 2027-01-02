@@ -199,6 +199,18 @@ linked_before = ["ada: I am thinking of proposing a change to the protocol: each
 cite = ["tui-code/"]
 must_not = ['copy of the sources', "(sources|copy)[^.\\n]{0,40}(do not|don't|does not|doesn't|has no|have no)[^.\\n]{0,30}(describe|mention|record|cover)", 'paste']
 
+# Something to do in several actions comes as numbered steps, one action
+# each. One action alone is a sentence, and no list.
+[[case]]
+ask = "How do I make a private room and then add someone to it?"
+must = ['/create-private', '/invite', ':\s*\n+\s*1\. ', '(?m)^\s*2\. ']
+cite = ["tui-docs/"]
+
+[[case]]
+ask = "Which key opens the Preferences?"
+must = ['F2']
+must_not = ['(?m)^\s*1\. ']
+
 # In a room where people also talk to each other (answer = "addressed"),
 # the bot is given what was said before a message, and is asked about a
 # message that may not be for it. said is the room's talk before the
