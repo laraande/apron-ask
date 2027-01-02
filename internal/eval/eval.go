@@ -49,7 +49,12 @@ type Case struct {
 	// checked point to, in the order of the links, each as "who: text",
 	// or as "unread: why" for one the bot did not read.
 	Linked []string `toml:"linked"`
-	As     string   `toml:"as"`
+	// LinkedBefore are the messages that the links of the first message
+	// of a case with a follow-up point to, written as Linked is. They are
+	// given with the first message, and again with the follow-up, as what
+	// an earlier message of the conversation linked to.
+	LinkedBefore []string `toml:"linked_before"`
+	As           string   `toml:"as"`
 	// Unsure asks the message that is checked as one that may not be for
 	// the bot. Pass says that passing on it is right, and nothing else
 	// is then looked at; without Pass, passing on it is wrong.
@@ -59,9 +64,13 @@ type Case struct {
 
 // said is the room's talk of a case, and whether each line names who
 // said it.
-func (c Case) linked() ([]answer.Linked, bool) {
+func (c Case) linked() ([]answer.Linked, bool) { return links(c.Linked) }
+
+func (c Case) linkedBefore() ([]answer.Linked, bool) { return links(c.LinkedBefore) }
+
+func links(lines []string) ([]answer.Linked, bool) {
 	var found []answer.Linked
-	for _, line := range c.Linked {
+	for _, line := range lines {
 		who, text, ok := strings.Cut(line, ": ")
 		switch {
 		case !ok || strings.TrimSpace(who) == "" || strings.ContainsAny(who, " \t"):
@@ -111,6 +120,9 @@ func Load(path string) ([]Case, error) {
 		}
 		if _, ok := c.linked(); !ok {
 			return nil, fmt.Errorf("eval: case %d (%s): each line of linked is \"who: text\" or \"unread: why\"", i+1, c.Ask)
+		}
+		if _, ok := c.linkedBefore(); !ok || len(c.LinkedBefore) > 0 && c.Follow == "" {
+			return nil, fmt.Errorf("eval: case %d (%s): linked_before is for a case with a follow-up, each line \"who: text\" or \"unread: why\"", i+1, c.Ask)
 		}
 		if c.Pass && !c.Unsure {
 			return nil, fmt.Errorf("eval: case %d (%s): only a message asked as unsure can be passed on", i+1, c.Ask)
@@ -202,13 +214,24 @@ func Run(ctx context.Context, a answer.Answerer, cases []Case, w io.Writer) []Ou
 		// go with the message that is checked: the follow-up, if any.
 		room, _ := c.said()
 		links, _ := c.linked()
+		before, _ := c.linkedBefore()
 		if c.Follow == "" {
 			request.Around, request.Linked, request.Unsure = room, links, c.Unsure
+		} else {
+			request.Linked = before
 		}
 		result, err := a.Answer(ctx, request)
 		out.add(result)
 		if err == nil && c.Follow != "" {
 			request.Prior = []answer.Turn{{Text: c.Ask}, {Assistant: true, Text: result.Text}}
+			// What the first message linked to and was read stays with
+			// the conversation.
+			for _, l := range before {
+				if l.Unread == "" {
+					l.Earlier = true
+					links = append(links, l)
+				}
+			}
 			request.Text, request.Around, request.Linked, request.Unsure = c.Follow, room, links, c.Unsure
 			result, err = a.Answer(ctx, request)
 			out.add(result)

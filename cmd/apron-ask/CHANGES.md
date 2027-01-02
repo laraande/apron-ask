@@ -7,6 +7,9 @@ heading that is the version's tag, and a few short lines. Newest first.
 
 ## v0.1.7
 
+- What a message linked to stays with the conversation: your next messages
+  there are read against it too, so "what would that change touch?" needs no
+  second link.
 - Asked about a proposal, or a change that is only being thought about, I
   say where it would land in the docs and code as they are, and no longer
   that the proposal is not in my sources.

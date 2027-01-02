@@ -29,7 +29,8 @@ type Request struct {
 	Around []Said
 	// Linked are the messages that the Apron links in the message point
 	// to, in the order of the links: what each says, or why it was not
-	// read. They are untrusted.
+	// read. After them come those that earlier messages of the
+	// conversation linked to. They are untrusted.
 	Linked []Linked
 	// Unsure is set for a message that may not be meant for the bot. The
 	// model may then pass on it: see Result.Pass.

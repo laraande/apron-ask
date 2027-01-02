@@ -188,6 +188,16 @@ linked = ["ada: I am thinking of proposing a change to the protocol: each elemen
 cite = ["tui-code/"]
 must_not = ['copy of the sources', "(sources|copy)[^.\\n]{0,40}(do not|don't|does not|doesn't|has no|have no)[^.\\n]{0,30}(describe|mention|record|cover)"]
 
+# What a message linked to stays with the conversation: linked_before holds
+# what the links of the first message point to, and the follow-up is given
+# it again. It needs nothing pasted.
+[[case]]
+ask = "apron:?room=general&message=1724803200042 How does apron-tui order the reactions on a message today?"
+follow = "And for the change proposed there, where would the tui code have to change?"
+linked_before = ["ada: I am thinking of proposing a change to the protocol: each element of reactions[] would hold one emoji, in place of one user's whole set of them."]
+cite = ["tui-code/"]
+must_not = ['copy of the sources', "(sources|copy)[^.\\n]{0,40}(do not|don't|does not|doesn't|has no|have no)[^.\\n]{0,30}(describe|mention|record|cover)", 'paste']
+
 # In a room where people also talk to each other (answer = "addressed"),
 # the bot is given what was said before a message, and is asked about a
 # message that may not be for it. said is the room's talk before the
