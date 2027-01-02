@@ -129,3 +129,4 @@ in an error.
 | `internal/eval` | The questions of `eval/apron.toml` and how answers are judged |
 | `deploy/` | The image: pinned sources, the build and bump scripts, the container's configuration |
 | `scripts/dev.py` | What the `Makefile` runs, and `scripts/test_dev.py`, its tests |
+| `.claude/skills` | What Claude Code follows for a task that comes back: `answer-feedback`, from a reaction on an answer to its fix |
