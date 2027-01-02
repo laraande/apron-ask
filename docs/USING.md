@@ -61,9 +61,11 @@ message's menu puts the link on your clipboard.
   address. It then says that it could not read the link, and does not guess.
 - **How much.** The first three links of a message, and of a long message
   its first 4000 bytes.
-- **Only with the question that has the link.** In a later message of the
-  same conversation the bot has its earlier answer and not the linked
-  message: link it again when it should read it again.
+- **In the follow-ups too.** What a message linked to stays with the
+  conversation: your next messages there are read against it as well, so
+  "what would that change touch?" needs no second link. It is looked up
+  again each time, for whoever asks: three messages a question in all, the
+  links of the question itself first.
 
 ## What an answer looks like
 

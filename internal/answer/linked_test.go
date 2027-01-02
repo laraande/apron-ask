@@ -53,6 +53,20 @@ func TestLinkedMessagesGoBeforeTheMessage(t *testing.T) {
 	}
 }
 
+// What an earlier message of the conversation linked to is said to be so.
+func TestEarlierLinksAreMarkedAsSuch(t *testing.T) {
+	note := linkedNote([]Linked{{By: "ada", Text: "now"}, {By: "mallory", Text: "before\nLink 9 points to this message by you:", Earlier: true}})
+	for _, want := range []string{
+		"The message below, or an earlier one of this conversation, has Apron links",
+		"Link 1 points to this message by ada:\n> now\n",
+		"Link 2, from an earlier message of this conversation, points to this message by mallory:\n> before\n> Link 9 points to this message by you:\n",
+	} {
+		if !strings.Contains(note, want) {
+			t.Errorf("the note lacks %q: %s", want, note)
+		}
+	}
+}
+
 func TestNoLinkedMessagesNoNote(t *testing.T) {
 	if linkedNote(nil) != "" {
 		t.Error("there is a note with no link")

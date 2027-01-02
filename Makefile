@@ -13,6 +13,10 @@ DEV := python3 -I -B scripts/dev.py
 # and the same for `make ctrace`.
 ARGS ?=
 
+# The questions to ask again: `make eval ONLY="2.0 be released"` asks those
+# that have this text in them, and no others.
+ONLY ?=
+
 # The version to make: `make release VERSION=v0.2.0`.
 VERSION ?=
 
@@ -52,7 +56,7 @@ run: ## Run the bot in this terminal, from source
 tokens: ## Measure the fixed part of every prompt, and its price
 	@$(DEV) bot tokens
 
-eval: ## Ask the questions of eval/apron.toml; costs a few cents
+eval: ## Ask the questions of eval/apron.toml, or those with ONLY in them; costs a few cents
 	@$(DEV) bot eval $(ARGS)
 
 trace: ## List the answers of the bot run from source, or print one (ARGS)

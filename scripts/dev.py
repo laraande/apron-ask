@@ -26,6 +26,7 @@ Settings, each from the environment, or from make's command line
     APRON_ASK_BOT_NAME the name the bot gives its account  (the account's own)
     APRON_ASK_DEBUG_ROOM the debug room, by id or title    (the configuration's)
     APRON_ASK_ANSWER   all, or addressed: only what is meant for the bot  (the configuration's)
+    ONLY               for `eval`: ask only the questions with this text   (all of them)
 
 and for `renew`, on a server that gives a bot short tokens:
 
@@ -240,6 +241,14 @@ def server(_):
     )
 
 
+def narrowed(arguments, env):
+    """The arguments of one of the bot's commands, with the eval narrowed to
+    the questions that have the text of ONLY in them."""
+    if arguments[:1] == ["eval"] and env.get("ONLY"):
+        return ["eval", "--only=" + env["ONLY"], *arguments[1:]]
+    return arguments
+
+
 def bot(arguments):
     """Runs the bot from source, or one of its commands (tokens, eval, trace)."""
     local("the bot")
@@ -247,7 +256,7 @@ def bot(arguments):
     env.setdefault("APRON_URL", "ws://127.0.0.1:8080/ws")
     if not env.get("APRON_TOKEN"):
         env["APRON_TOKEN_FILE"] = str(TOKEN_FILE)
-    become(["go", "run", "./cmd/apron-ask", "-config", CONFIG, *arguments], env=env)
+    become(["go", "run", "./cmd/apron-ask", "-config", CONFIG, *narrowed(arguments, env)], env=env)
 
 
 # As a container.

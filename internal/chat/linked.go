@@ -28,7 +28,8 @@ import (
 // the same text, and chose to put it before the bot.
 
 const (
-	// linkedMost is how many links of one message the bot looks up.
+	// linkedMost is how many links the bot looks up for one message: its
+	// own first, and then those of the conversation's earlier messages.
 	linkedMost = 3
 	// roomsUp is how many rooms the bot goes up from a thread, looking
 	// for a private one, before it takes the room for one it cannot judge.
@@ -101,25 +102,67 @@ func sameServer(link, own string) bool {
 }
 
 // linked looks up the messages that the Apron links in m point to, for
-// the model to read with m: the first linkedMost of them.
-func (s *Service) linked(ctx context.Context, m apron.Message) []answer.Linked {
+// the model to read with m: the first linkedMost of them. A later message
+// of a conversation is still about what an earlier one linked to, so while
+// fewer than linkedMost were looked up, the links of the earlier messages
+// in prior are looked up too, from the newest back. They are looked up for
+// who wrote m, as its own are: what they could not read is not given to
+// them, whoever linked it. Of those, one that is not read is left out: it
+// was said to be unread when it was asked with.
+func (s *Service) linked(ctx context.Context, m apron.Message, prior []answer.Turn) []answer.Linked {
 	var found []answer.Linked
+	var looked []apronLink
 	read := 0
-	for i, link := range apronLinks(m.Body.Text) {
+	for i, link := range s.here(apronLinks(m.Body.Text)) {
 		if i == linkedMost {
 			found = append(found, answer.Linked{Unread: fmt.Sprintf("apron-ask reads the first %d links of a message", linkedMost)})
 			break
 		}
+		looked = append(looked, link)
 		one := s.read(ctx, link, m.From.UserID)
 		if one.Unread == "" {
 			read++
 		}
 		found = append(found, one)
 	}
+	for i := len(prior) - 1; i >= 0; i-- {
+		if prior[i].Assistant {
+			continue
+		}
+		for _, link := range s.here(apronLinks(prior[i].Text)) {
+			if len(looked) >= linkedMost {
+				break
+			}
+			if slices.Contains(looked, link) {
+				continue
+			}
+			looked = append(looked, link)
+			if one := s.read(ctx, link, m.From.UserID); one.Unread == "" {
+				one.Earlier = true
+				found = append(found, one)
+				read++
+			}
+		}
+	}
 	if len(found) > 0 {
 		s.log.Info("looked up the messages a question links to", "message", m.MessageID, "links", len(found), "read", read)
 	}
 	return found
+}
+
+// here gives links with the server left out of those that name the bot's
+// own, each once: a message is linked to with its server and without.
+func (s *Service) here(links []apronLink) []apronLink {
+	var once []apronLink
+	for _, link := range links {
+		if link.server != "" && sameServer(link.server, s.options.Server) {
+			link.server = ""
+		}
+		if !slices.Contains(once, link) {
+			once = append(once, link)
+		}
+	}
+	return once
 }
 
 // read reads the message a link points to, for a message of asker's.

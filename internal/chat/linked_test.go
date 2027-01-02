@@ -9,6 +9,7 @@ import (
 	"encoding/json/jsontext"
 
 	"github.com/apron-chat/apron-server-go/apron"
+	"github.com/apron-chat/apron-server-go/aprond"
 	"github.com/apron-chat/apron-server-go/aprond/aprondtest"
 
 	"github.com/laraande/apron-ask/internal/answer"
@@ -19,14 +20,18 @@ import (
 func linked(request answer.Request) []string {
 	var lines []string
 	for _, l := range request.Linked {
+		earlier := ""
+		if l.Earlier {
+			earlier = "earlier "
+		}
 		switch {
 		case l.Unread != "":
 			lines = append(lines, "unread: "+l.Unread)
 		case l.Bot:
 			first, _, _ := strings.Cut(l.Text, "\n")
-			lines = append(lines, "you: "+first)
+			lines = append(lines, earlier+"you: "+first)
 		default:
-			lines = append(lines, l.By+": "+l.Text)
+			lines = append(lines, earlier+l.By+": "+l.Text)
 		}
 	}
 	return lines
@@ -95,9 +100,12 @@ func TestLinkedMessageIsReadWithTheQuestion(t *testing.T) {
 		t.Errorf("linked = %q", lines)
 	}
 
-	// A message with no link has none, and so has one whose link is to a room alone.
-	if got = ask("apron:?room=" + open + " what is this room for?"); len(got.Linked) != 0 {
-		t.Errorf("linked = %q for a link to a room", linked(got))
+	// A link to a room alone is none to a message. What the conversation
+	// linked to before stays with it: each once, though the first message
+	// named it with the server and the second without.
+	got = ask("apron:?room=" + open + " what is this room for?")
+	if lines := linked(got); len(lines) != 2 || !strings.HasPrefix(lines[0], "earlier mallory: History") || !strings.HasPrefix(lines[1], "earlier you: ") {
+		t.Errorf("linked = %q for a link to a room", lines)
 	}
 	if strings.Contains(w.logs.String(), "History cannot") || strings.Contains(w.logs.String(), url) {
 		t.Errorf("the log holds what a linked message says, or the server's address: %s", w.logs.String())
@@ -182,16 +190,6 @@ func TestLinkedMessageIsNotReadForWhoCouldNotReadIt(t *testing.T) {
 			t.Errorf("%s: linked = %q, want %q", what, got, want)
 		}
 	}
-	// Once the asker is in the private room, its message and its thread's
-	// are theirs to read: nothing else about the links changed.
-	if err := mallory.Call("room_join", apron.RoomJoinParams{RoomID: secret, UserID: "lars"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	joined := ask(fmt.Sprintf("apron:?room=%s&message=%s and apron:?room=%s&message=%s now?", secret, hidden, made.RoomID, deeper))
-	if want := "mallory: The launch code is 0000.|mallory: And the other one is 1111."; strings.Join(joined, "|") != want {
-		t.Errorf("in the private room: linked = %q, want %q", joined, want)
-	}
-	before := len(rec.requests) - 1
 	// Another server is not looked at, whatever its room is called here.
 	got := ask(fmt.Sprintf("https://link.apron.chat/#server=wss://chat.example.org/ws&room=%s&message=%s what is this?", open, first))
 	if want := "unread: it points to another chat server, and apron-ask reads only the one it is on"; strings.Join(got, "|") != want {
@@ -202,12 +200,115 @@ func TestLinkedMessageIsNotReadForWhoCouldNotReadIt(t *testing.T) {
 	if want := "mallory: One.|mallory: Two.|mallory: Three.|unread: apron-ask reads the first 3 links of a message"; strings.Join(got, "|") != want {
 		t.Errorf("four links: linked = %q, want %q", got, want)
 	}
+	// None of that was given with a question so far, also not as what the
+	// conversation linked to before.
 	for i, request := range rec.requests {
 		for _, secret := range []string{"launch code", "1111", "Nobody else"} {
-			if i != before && strings.Contains(fmt.Sprint(request), secret) {
-				t.Errorf("request %d holds %q, which the asker could not read then", i, secret)
+			if strings.Contains(fmt.Sprint(request), secret) {
+				t.Errorf("request %d holds %q, which the asker could not read", i, secret)
 			}
 		}
+	}
+	// Once the asker is in the private room, its message and its thread's
+	// are theirs to read: nothing else about the links changed.
+	if err := mallory.Call("room_join", apron.RoomJoinParams{RoomID: secret, UserID: "lars"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	joined := ask(fmt.Sprintf("apron:?room=%s&message=%s and apron:?room=%s&message=%s now?", secret, hidden, made.RoomID, deeper))
+	// The third place goes to the newest link of the conversation before.
+	if want := "mallory: The launch code is 0000.|mallory: And the other one is 1111.|earlier mallory: One."; strings.Join(joined, "|") != want {
+		t.Errorf("in the private room: linked = %q, want %q", joined, want)
+	}
+}
+
+// A later message of a conversation is still about what an earlier one
+// linked to. The bot looks that message up again and gives it with the
+// follow-up: three lookups a question, its own links first, then the
+// conversation's from the newest back.
+func TestLinkedMessageStaysWithTheConversation(t *testing.T) {
+	w := newWorld(t)
+	rec := &recorder{}
+	w.answerer = rec
+	mallory := w.server.Member("mallory")
+	open, first := elsewhere(t, mallory, "protocol", false, "Each reaction should be an entry of its own.")
+	second, err := mallory.Post(open, "Or a list of the order, up front.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.start()
+	ask := func(text string) string {
+		t.Helper()
+		before := w.answersIn(w.room)
+		if _, err := w.lars.Post(w.room, text); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "an answer to "+text, func() bool { return w.answersIn(w.room) > before })
+		return strings.Join(linked(rec.last()), "|")
+	}
+	if got, want := ask(fmt.Sprintf("apron:?room=%s&message=%s What does apron-tui do here today?", open, first)), "mallory: Each reaction should be an entry of its own."; got != want {
+		t.Errorf("the question with the link: linked = %q, want %q", got, want)
+	}
+	// The next message of the conversation names no link.
+	if got, want := ask("And what would that change touch?"), "earlier mallory: Each reaction should be an entry of its own."; got != want {
+		t.Errorf("the follow-up: linked = %q, want %q", got, want)
+	}
+	// A message's own links come first, and one that is not read is one of the three.
+	got := ask(fmt.Sprintf("apron:?room=%s&message=%s apron:?room=nowhere&message=5 and these?", open, second))
+	want := "mallory: Or a list of the order, up front.|unread: it is in a room that is not open to both the asker and apron-ask, or that is not there|earlier mallory: Each reaction should be an entry of its own."
+	if got != want {
+		t.Errorf("a follow-up with links of its own: linked = %q, want %q", got, want)
+	}
+	// An earlier link that is not read is not spoken of again.
+	if got, want := ask("Which of the two is less work?"), "earlier mallory: Or a list of the order, up front.|earlier mallory: Each reaction should be an entry of its own."; got != want {
+		t.Errorf("the last follow-up: linked = %q, want %q", got, want)
+	}
+}
+
+// What an earlier message linked to is looked up for whoever asks now: a
+// message that they could not read themselves is not given with their
+// question, though it was with the question of someone who could.
+func TestEarlierLinkIsReadForWhoAsksNow(t *testing.T) {
+	w := newWorld(t)
+	rec := &recorder{}
+	w.answerer = rec
+	w.wrap = func(c apron.Conn) apron.Conn { return stays{c} }
+	ada := w.server.Member("ada")
+	if err := ada.Call("room_join", apron.RoomJoinParams{RoomID: w.room}, nil); err != nil {
+		t.Fatal(err)
+	}
+	secret, hidden := elsewhere(t, ada, "secret", true, "The launch code is 0000.")
+	if err := ada.Call("room_join", apron.RoomJoinParams{RoomID: secret, UserID: botID}, nil); err != nil {
+		t.Fatal(err)
+	}
+	w.start()
+	if _, err := ada.Post(w.room, fmt.Sprintf("apron:?room=%s&message=%s what is this about?", secret, hidden)); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "an answer to ada", func() bool { return w.answersIn(w.room) == 1 })
+	if got, want := strings.Join(linked(rec.last()), "|"), "ada: The launch code is 0000."; got != want {
+		t.Fatalf("ada's question: linked = %q, want %q", got, want)
+	}
+	var history apron.HistoryResult
+	if err := w.lars.Call("history", apron.HistoryParams{RoomID: w.room, Limit: 200}, &history); err != nil {
+		t.Fatal(err)
+	}
+	var answered apron.LogID
+	for _, m := range history.Messages {
+		if m.IsNew() && m.From.UserID == botID {
+			answered = m.MessageID
+		}
+	}
+	// lars goes on with the conversation, and is not in the private room.
+	if _, err := w.lars.Post(w.room, "And what does it mean?", aprond.ReplyTo(answered)); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "an answer to lars", func() bool { return w.answersIn(w.room) == 2 })
+	got := rec.last()
+	if got.Asker != "lars" || len(got.Prior) != 2 || !strings.Contains(got.Prior[0].Text, "what is this about?") {
+		t.Fatalf("lars's follow-up was asked as %+v", got)
+	}
+	if len(got.Linked) != 0 || strings.Contains(fmt.Sprint(got), "launch code") {
+		t.Errorf("lars was given what he could not read: %+v", got)
 	}
 }
 

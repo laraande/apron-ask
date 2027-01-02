@@ -639,7 +639,7 @@ func (s *Service) answer(ctx context.Context, roomID string, m apron.Message) {
 	if weighed {
 		request.Around = s.around(ctx, room, m, request.Prior)
 	}
-	request.Linked = s.linked(ctx, m)
+	request.Linked = s.linked(ctx, m, request.Prior)
 	result, failed := s.options.Answerer.Answer(ctx, request)
 	took := time.Since(started)
 	// keep saves the trace, with the message the answer was posted as.

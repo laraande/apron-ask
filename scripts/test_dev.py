@@ -36,6 +36,20 @@ dev = load()
 ADDRESS = "wss://chat.example.org/"
 
 
+class Eval(unittest.TestCase):
+    """`make eval ONLY=<text>` asks only the questions with the text in them."""
+
+    def test_only_narrows_the_eval(self):
+        self.assertEqual(dev.narrowed(["eval"], {"ONLY": "2.0 be released"}), ["eval", "--only=2.0 be released"])
+        self.assertEqual(dev.narrowed(["eval", "mine.toml"], {"ONLY": "--x"}), ["eval", "--only=--x", "mine.toml"])
+
+    def test_only_is_for_the_eval_alone(self):
+        self.assertEqual(dev.narrowed(["eval"], {}), ["eval"])
+        self.assertEqual(dev.narrowed(["eval"], {"ONLY": ""}), ["eval"])
+        self.assertEqual(dev.narrowed(["tokens"], {"ONLY": "x"}), ["tokens"])
+        self.assertEqual(dev.narrowed([], {"ONLY": "x"}), [])
+
+
 class Deployment(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

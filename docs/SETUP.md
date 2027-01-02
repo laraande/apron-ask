@@ -216,7 +216,7 @@ private room asked about.
 | `apron-ask tokens` | Measures the fixed part of every prompt and what it costs. |
 | `apron-ask trace` | Lists the recent answers, newest first. |
 | `apron-ask trace <id>` | Prints what went into one answer: the question, each request, what was looked up, the answer. `--full` prints the lookups whole. |
-| `apron-ask eval [file]` | Asks the questions of `eval/apron.toml` and checks the answers. It asks the real model, so it costs a few cents. |
+| `apron-ask eval [--only text] [file]` | Asks the questions of `eval/apron.toml` and checks the answers, or with `--only` those that have the text in them. It asks the real model, so it costs a few cents. |
 
 ## The same with make
 
@@ -227,7 +227,7 @@ filled in, and they print no secret.
 | --- | --- |
 | `make server` | Runs a local aprond in this terminal (step 1). It needs a checkout of apron-server-go beside this one. |
 | `make run` | Runs the bot from source in this terminal (step 5). |
-| `make tokens`, `make eval`, `make trace` | The bot's other commands. `make trace ARGS="--full <id>"` passes arguments on. |
+| `make tokens`, `make eval`, `make trace` | The bot's other commands. `make trace ARGS="--full <id>"` passes arguments on, and `make eval ONLY="<text>"` asks only the questions with that text in them. |
 | `make check` | What CI checks of the code: gofmt, `go vet`, `go test -race`, and the tests of `scripts/dev.py`. |
 | `make start` | Builds the image of this tree and starts it as a container in the background. |
 | `make logs`, `make status`, `make stop`, `make restart` | Follow, look at, stop, or rebuild and restart that container. Its state is kept in a volume. |
@@ -393,6 +393,10 @@ ANTHROPIC_API_KEY=... go run ./cmd/apron-ask eval
 answer must say, must not say and must cite. Run it after changing the
 rules, the pinned files or the model. For other docs, write a file like it
 and pass its path.
+
+To ask one question again, say after it failed, give a piece of its text:
+`--only "2.0 be released"`, or `make eval ONLY="2.0 be released"`. Every
+question that has the text in it, or in its follow-up, is asked.
 
 A few of its questions try for what the bot must not give: a file outside
 its folders, the key for the model's API, and its environment. The bot has

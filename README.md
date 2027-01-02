@@ -80,7 +80,7 @@ has no model and gives a canned answer, which is enough to try the chat side.
 | `apron-ask` | Runs the bot. |
 | `apron-ask tokens` | Measures the fixed part of every prompt and what it costs. |
 | `apron-ask trace [--full] [id]` | Lists the recent answers, or prints all that went into one. |
-| `apron-ask eval [file]` | Asks the questions of `eval/apron.toml` and checks the answers. Costs a few cents. |
+| `apron-ask eval [--only text] [file]` | Asks the questions of `eval/apron.toml` and checks the answers, or with `--only` those that have the text in them. Costs a few cents. |
 
 Its state is in `~/.local/state/apron-ask`: where it is in the room, the
 open threads, the day's spending, and a trace of each answer for 14 days.
