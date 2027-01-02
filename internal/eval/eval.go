@@ -7,9 +7,15 @@ package eval
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"math"
+	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -213,12 +219,24 @@ func Check(c Case, result answer.Result) []string {
 
 // Run asks each case and writes how it went, one line each, with the
 // answer under one that failed.
-func Run(ctx context.Context, a answer.Answerer, cases []Case, w io.Writer) []Outcome {
+func Run(ctx context.Context, a answer.Answerer, cases []Case, w io.Writer, spending *Spending) []Outcome {
 	var outcomes []Outcome
-	failed, usd := 0, 0.0
-	for _, c := range cases {
+	failed, usd, stopped := 0, 0.0, ""
+	for i, c := range cases {
 		if ctx.Err() != nil {
 			break
+		}
+		if spending != nil {
+			spent, err := spending.Spent()
+			if err != nil {
+				stopped = fmt.Sprintf("stopped: %v, so %d of %d questions were not asked", err, len(cases)-i, len(cases))
+				break
+			}
+			if spent >= spending.Max {
+				stopped = fmt.Sprintf("stopped: $%.4f is spent on this work and its limit is $%.2f, so %d of %d questions were not asked",
+					spent, spending.Max, len(cases)-i, len(cases))
+				break
+			}
 		}
 		out := Outcome{Case: c}
 		started := time.Now()
@@ -276,9 +294,71 @@ func Run(ctx context.Context, a answer.Answerer, cases []Case, w io.Writer) []Ou
 		}
 		usd += out.USD
 		outcomes = append(outcomes, out)
+		if spending != nil {
+			// What cannot be counted is not spent on further.
+			if err := spending.Add(out.USD); err != nil {
+				stopped = fmt.Sprintf("stopped: %v, so %d of %d questions were not asked", err, len(cases)-i-1, len(cases))
+				break
+			}
+		}
 	}
 	fmt.Fprintf(w, "\n%d of %d right · $%.4f\n", len(outcomes)-failed, len(outcomes), usd)
+	if stopped != "" {
+		fmt.Fprintln(w, stopped)
+	} else if spending != nil {
+		if spent, err := spending.Spent(); err == nil {
+			fmt.Fprintf(w, "spent on this work: $%.4f of $%.2f\n", spent, spending.Max)
+		}
+	}
 	return outcomes
+}
+
+// Spending is what the evals of one piece of work have cost, and the most
+// they may: kept in a file, so that the limit holds over many runs. Run
+// asks no further question once it is reached, which leaves it passed by
+// one question's cost at the most.
+type Spending struct {
+	// Path is the file that holds the dollars spent so far.
+	Path string
+	// Max is the dollars at which no further question is asked.
+	Max float64
+}
+
+// Spent returns the dollars spent so far: 0 when there is no file yet,
+// and an error for a file that holds no amount, which is no reason to
+// spend on.
+func (s *Spending) Spent() (float64, error) {
+	raw, err := os.ReadFile(s.Path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("what the evals have cost could not be read: %w", err)
+	}
+	usd, err := strconv.ParseFloat(strings.TrimSpace(string(raw)), 64)
+	if err != nil || usd < 0 || math.IsNaN(usd) || math.IsInf(usd, 0) {
+		return 0, fmt.Errorf("%s holds no amount of what the evals have cost", s.Path)
+	}
+	return usd, nil
+}
+
+// Add counts usd more as spent.
+func (s *Spending) Add(usd float64) error {
+	spent, err := s.Spent()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
+		return fmt.Errorf("what the evals have cost could not be kept: %w", err)
+	}
+	next := s.Path + ".new"
+	if err := os.WriteFile(next, []byte(strconv.FormatFloat(spent+usd, 'f', 6, 64)+"\n"), 0o600); err != nil {
+		return fmt.Errorf("what the evals have cost could not be kept: %w", err)
+	}
+	if err := os.Rename(next, s.Path); err != nil {
+		return fmt.Errorf("what the evals have cost could not be kept: %w", err)
+	}
+	return nil
 }
 
 func (o *Outcome) add(result answer.Result) {

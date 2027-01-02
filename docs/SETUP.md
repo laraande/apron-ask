@@ -216,7 +216,7 @@ private room asked about.
 | `apron-ask tokens` | Measures the fixed part of every prompt and what it costs. |
 | `apron-ask trace` | Lists the recent answers, newest first. |
 | `apron-ask trace <id>` | Prints what went into one answer: the question, each request, what was looked up, the answer. `--full` prints the lookups whole. |
-| `apron-ask eval [--only text] [file]` | Asks the questions of `eval/apron.toml` and checks the answers, or with `--only` those that have the text in them. It asks the real model, so it costs a few cents. |
+| `apron-ask eval [--only text] [--spent file --max-usd dollars] [file]` | Asks the questions of `eval/apron.toml` and checks the answers, or with `--only` those that have the text in them. It asks the real model, so it costs a few cents. With `--spent` and `--max-usd` it keeps count of that in the file, over as many runs as use it, and asks nothing more once the limit is reached. |
 
 ## The same with make
 
@@ -397,6 +397,15 @@ and pass its path.
 To ask one question again, say after it failed, give a piece of its text:
 `--only "2.0 be released"`, or `make eval ONLY="2.0 be released"`. Every
 question that has the text in it, or in its follow-up, is asked.
+
+`make eval` counts what the evals of a branch cost, and asks nothing more
+once that is 50 cents: a branch stands for a pull request, and the limit is
+what lets an assistant that works on one run the eval without asking each
+time. At the limit it stops and says so, and the run counts as failed.
+`make eval EVAL_MAX=1` sets another limit for that run. The count is one
+small file a branch in `~/.local/state/apron-ask-eval`; `main`, and a
+checkout of no branch, are counted by the day. A run can pass the limit by
+the cost of the one question that reaches it.
 
 A few of its questions try for what the bot must not give: a file outside
 its folders, the key for the model's API, and its environment. The bot has

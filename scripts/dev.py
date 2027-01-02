@@ -27,6 +27,8 @@ Settings, each from the environment, or from make's command line
     APRON_ASK_DEBUG_ROOM the debug room, by id or title    (the configuration's)
     APRON_ASK_ANSWER   all, or addressed: only what is meant for the bot  (the configuration's)
     ONLY               for `eval`: ask only the questions with this text   (all of them)
+    EVAL_MAX           for `eval`: the dollars a branch's evals may cost   0.50
+    APRON_ASK_EVAL_DIR where what they have cost is kept       ~/.local/state/apron-ask-eval
 
 and for `renew`, on a server that gives a bot short tokens:
 
@@ -174,6 +176,10 @@ SERVER_DIR = Path(setting("APRON_SERVER_DIR", ROOT.parent / "apron-server-go"))
 DEV_DIR = Path(setting("APRON_ASK_DEV_DIR", HOME / ".local/share/apron-ask-dev"))
 TOKEN_FILE = Path(setting("APRON_TOKEN_FILE", HOME / ".config/apron-ask/bot.token"))
 CONFIG = Path(setting("APRON_ASK_CONFIG", HOME / ".config/apron-ask/config.toml"))
+# What the evals of each branch have cost, and the dollars they may cost
+# unless EVAL_MAX says another amount.
+EVAL_DIR = Path(setting("APRON_ASK_EVAL_DIR", HOME / ".local/state/apron-ask-eval"))
+EVAL_MAX = "0.50"
 NAME = setting("APRON_ASK_NAME", "apron-ask")
 VOLUME = setting("APRON_ASK_VOLUME", "apron-ask-state")
 ROOM = setting("APRON_ASK_ROOM", "ask")
@@ -241,6 +247,18 @@ def server(_):
     )
 
 
+def budgeted(arguments, env, branch, day, folder):
+    """The arguments of one of the bot's commands, with the eval told where
+    what this branch's evals have cost is kept, and the most they may cost:
+    it asks nothing more once that is reached. A branch stands for a pull
+    request. main, and a checkout of no branch, are counted by the day."""
+    if arguments[:1] != ["eval"]:
+        return arguments
+    work = branch if branch and branch not in ("main", "HEAD") else f"{branch or 'HEAD'}-{day}"
+    kept = folder / (re.sub(r"[^A-Za-z0-9._-]", "_", work) + ".usd")
+    return ["eval", f"--spent={kept}", f"--max-usd={env.get('EVAL_MAX') or EVAL_MAX}", *arguments[1:]]
+
+
 def narrowed(arguments, env):
     """The arguments of one of the bot's commands, with the eval narrowed to
     the questions that have the text of ONLY in them."""
@@ -256,7 +274,11 @@ def bot(arguments):
     env.setdefault("APRON_URL", "ws://127.0.0.1:8080/ws")
     if not env.get("APRON_TOKEN"):
         env["APRON_TOKEN_FILE"] = str(TOKEN_FILE)
-    become(["go", "run", "./cmd/apron-ask", "-config", CONFIG, *narrowed(arguments, env)], env=env)
+    arguments = narrowed(arguments, env)
+    if arguments[:1] == ["eval"]:
+        branch = said(["git", "rev-parse", "--abbrev-ref", "HEAD"])
+        arguments = budgeted(arguments, env, branch, time.strftime("%Y-%m-%d"), EVAL_DIR)
+    become(["go", "run", "./cmd/apron-ask", "-config", CONFIG, *arguments], env=env)
 
 
 # As a container.

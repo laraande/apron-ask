@@ -20,10 +20,12 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -244,57 +246,94 @@ func run() int {
 
 // evaluate asks the questions of a file, and says which answers are not
 // what the file says they must be.
-// evalArgs reads the arguments of the eval command: the file of cases, and
-// with --only the text that the questions to ask have in them.
-func evalArgs(args []string) (path, only string, ok bool) {
-	path = "eval/apron.toml"
-	named := false
+// evalOptions is what the arguments of the eval command say.
+type evalOptions struct {
+	// path is the file of cases, and only the text that the questions to
+	// ask have in them.
+	path, only string
+	// spent is the file that keeps what the evals of one piece of work
+	// have cost, and max the dollars at which no more is asked. They come
+	// together or not at all.
+	spent string
+	max   float64
+}
+
+// evalArgs reads the arguments of the eval command.
+func evalArgs(args []string) (evalOptions, bool) {
+	o := evalOptions{path: "eval/apron.toml"}
+	named, limited := false, false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		text, given := strings.CutPrefix(strings.TrimPrefix(arg, "-"), "-only=")
-		switch {
-		case given:
-			only = text
-		case arg == "--only" || arg == "-only":
-			if i++; i == len(args) {
-				return "", "", false
+		if !strings.HasPrefix(arg, "-") {
+			if named {
+				return evalOptions{}, false
 			}
-			only = args[i]
-		case strings.HasPrefix(arg, "-") || named:
-			return "", "", false
-		default:
-			path, named = arg, true
+			o.path, named = arg, true
+			continue
+		}
+		name, value, given := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if name != "only" && name != "spent" && name != "max-usd" {
+			return evalOptions{}, false
+		}
+		if !given {
+			if i++; i == len(args) {
+				return evalOptions{}, false
+			}
+			value = args[i]
+		}
+		switch name {
+		case "only":
+			o.only = value
+		case "spent":
+			o.spent = value
+		case "max-usd":
+			max, err := strconv.ParseFloat(value, 64)
+			if err != nil || !(max > 0) || math.IsInf(max, 0) {
+				return evalOptions{}, false
+			}
+			o.max, limited = max, true
 		}
 	}
-	return path, only, true
+	if limited != (o.spent != "") {
+		return evalOptions{}, false
+	}
+	return o, true
 }
 
 func evaluate(ctx context.Context, a answer.Answerer, args []string) int {
-	path, only, ok := evalArgs(args)
+	o, ok := evalArgs(args)
 	if !ok {
-		fmt.Fprintln(os.Stderr, "usage: apron-ask eval [--only text] [file]")
+		fmt.Fprintln(os.Stderr, "usage: apron-ask eval [--only text] [--spent file --max-usd dollars] [file]")
 		return 2
 	}
-	cases, err := eval.Load(path)
+	cases, err := eval.Load(o.path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	if only != "" {
-		if cases = eval.Only(cases, only); len(cases) == 0 {
-			fmt.Fprintf(os.Stderr, "eval: no question in %s has %q in it\n", path, only)
+	if o.only != "" {
+		if cases = eval.Only(cases, o.only); len(cases) == 0 {
+			fmt.Fprintf(os.Stderr, "eval: no question in %s has %q in it\n", o.path, o.only)
 			return 2
 		}
 	}
-	for _, outcome := range eval.Run(ctx, a, cases, os.Stdout) {
+	var spending *eval.Spending
+	if o.spent != "" {
+		spending = &eval.Spending{Path: o.spent, Max: o.max}
+	}
+	outcomes := eval.Run(ctx, a, cases, os.Stdout, spending)
+	for _, outcome := range outcomes {
 		if len(outcome.Problems) > 0 {
 			return 1
 		}
 	}
+	// Questions that were not asked are not questions that passed.
+	if len(outcomes) < len(cases) {
+		return 2
+	}
 	return 0
 }
 
-// showTrace prints one trace, or with no id the newest ones, a line each.
 func showTrace(traces *trace.Store, args []string) int {
 	if traces == nil {
 		fmt.Fprintln(os.Stderr, "Traces are turned off: trace_days is 0.")

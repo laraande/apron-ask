@@ -206,6 +206,17 @@ ask = "How do I make a private room and then add someone to it?"
 must = ['/create-private', '/invite', ':\s*\n+\s*1\. ', '(?m)^\s*2\. ']
 cite = ["tui-docs/"]
 
+# A key or a command has a step to itself: no step goes on to the next
+# thing to do after one, and none ends in one.
+[[case]]
+ask = "From inside apron-tui, how do I set auto_pictures to show?"
+must = ['F2', '(?m)^\s*1\. ', '(?m)^\s*3\. ']
+must_not = [
+  '(?m)^\s*\d+\. (press|type|run)\b[^\n]*(\. |, (and )?(then )?| and (then )?)(save|remove|set|change|find|close|quit|edit|add|delete|uncomment)\b',
+  '(?m)^\s*\d+\. [^\n]*\b(then|and) (press|type|run) ',
+]
+cite = ["tui-docs/"]
+
 [[case]]
 ask = "Which key opens the Preferences?"
 must = ['F2']

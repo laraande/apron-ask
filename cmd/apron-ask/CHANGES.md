@@ -5,6 +5,13 @@ that version there, so the people who ask it questions know what changed.
 Write a part for them, not for whoever maintains the bot: a `## <version>`
 heading that is the version's tag, and a few short lines. Newest first.
 
+## v0.1.8
+
+- In numbered steps, a key or a command now has a step to itself: what you
+  do next is the next step.
+- Fewer links under an answer: references to lines of one file that are
+  near each other share one link, from the first line to the last.
+
 ## v0.1.7
 
 - Instructions that take more than one action now come as numbered steps,
