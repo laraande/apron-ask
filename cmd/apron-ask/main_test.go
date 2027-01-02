@@ -7,22 +7,33 @@ import (
 
 func TestEvalArgs(t *testing.T) {
 	for _, c := range []struct {
-		args       []string
-		path, only string
-		ok         bool
+		args []string
+		want evalOptions
+		ok   bool
 	}{
-		{nil, "eval/apron.toml", "", true},
-		{[]string{"mine.toml"}, "mine.toml", "", true},
-		{[]string{"--only", "2.0 be released"}, "eval/apron.toml", "2.0 be released", true},
-		{[]string{"-only", "jump", "mine.toml"}, "mine.toml", "jump", true},
-		{[]string{"mine.toml", "--only=jump to"}, "mine.toml", "jump to", true},
-		{[]string{"--only"}, "", "", false},
-		{[]string{"a.toml", "b.toml"}, "", "", false},
-		{[]string{"--all"}, "", "", false},
+		{nil, evalOptions{path: "eval/apron.toml"}, true},
+		{[]string{"mine.toml"}, evalOptions{path: "mine.toml"}, true},
+		{[]string{"--only", "2.0 be released"}, evalOptions{path: "eval/apron.toml", only: "2.0 be released"}, true},
+		{[]string{"-only", "jump", "mine.toml"}, evalOptions{path: "mine.toml", only: "jump"}, true},
+		{[]string{"mine.toml", "--only=jump to"}, evalOptions{path: "mine.toml", only: "jump to"}, true},
+		{[]string{"--only=--x"}, evalOptions{path: "eval/apron.toml", only: "--x"}, true},
+		{[]string{"--spent=/kept/steps.usd", "--max-usd=0.50", "--only=jump"},
+			evalOptions{path: "eval/apron.toml", only: "jump", spent: "/kept/steps.usd", max: 0.5}, true},
+		{[]string{"--spent", "steps.usd", "--max-usd", "1"}, evalOptions{path: "eval/apron.toml", spent: "steps.usd", max: 1}, true},
+		{[]string{"--only"}, evalOptions{}, false},
+		{[]string{"a.toml", "b.toml"}, evalOptions{}, false},
+		{[]string{"--all"}, evalOptions{}, false},
+		// A limit and where the count is kept go together, and a limit is an amount.
+		{[]string{"--spent=steps.usd"}, evalOptions{}, false},
+		{[]string{"--max-usd=1"}, evalOptions{}, false},
+		{[]string{"--spent=steps.usd", "--max-usd=0"}, evalOptions{}, false},
+		{[]string{"--spent=steps.usd", "--max-usd=-1"}, evalOptions{}, false},
+		{[]string{"--spent=steps.usd", "--max-usd=plenty"}, evalOptions{}, false},
+		{[]string{"--spent=", "--max-usd=1"}, evalOptions{}, false},
 	} {
-		path, only, ok := evalArgs(c.args)
-		if ok != c.ok || ok && (path != c.path || only != c.only) {
-			t.Errorf("evalArgs(%q) = %q, %q, %v", c.args, path, only, ok)
+		got, ok := evalArgs(c.args)
+		if ok != c.ok || ok && got != c.want {
+			t.Errorf("evalArgs(%q) = %+v, %v, want %+v", c.args, got, ok, c.want)
 		}
 	}
 }

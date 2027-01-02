@@ -50,6 +50,27 @@ class Eval(unittest.TestCase):
         self.assertEqual(dev.narrowed([], {"ONLY": "x"}), [])
 
 
+class EvalLimit(unittest.TestCase):
+    """`make eval` counts what a branch's evals cost, and stops at a limit."""
+
+    kept = Path("/kept")
+
+    def test_a_branchs_evals_are_counted_and_limited(self):
+        self.assertEqual(dev.budgeted(["eval", "--only=x"], {}, "steps", "2027-01-01", self.kept),
+                         ["eval", "--spent=/kept/steps.usd", "--max-usd=0.50", "--only=x"])
+        self.assertEqual(dev.budgeted(["eval", "mine.toml"], {"EVAL_MAX": "1"}, "fix/a b", "2027-01-01", self.kept),
+                         ["eval", "--spent=/kept/fix_a_b.usd", "--max-usd=1", "mine.toml"])
+        self.assertEqual(dev.budgeted(["eval"], {"EVAL_MAX": ""}, "steps", "2027-01-01", self.kept)[2], "--max-usd=0.50")
+
+    def test_main_and_no_branch_are_counted_by_the_day(self):
+        for branch, name in (("main", "main-2027-01-01"), ("HEAD", "HEAD-2027-01-01"), (None, "HEAD-2027-01-01"), ("", "HEAD-2027-01-01")):
+            self.assertEqual(dev.budgeted(["eval"], {}, branch, "2027-01-01", self.kept)[1], f"--spent=/kept/{name}.usd")
+
+    def test_the_limit_is_for_the_eval_alone(self):
+        self.assertEqual(dev.budgeted(["tokens"], {}, "steps", "2027-01-01", self.kept), ["tokens"])
+        self.assertEqual(dev.budgeted([], {}, "steps", "2027-01-01", self.kept), [])
+
+
 class Deployment(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

@@ -17,6 +17,10 @@ ARGS ?=
 # that have this text in them, and no others.
 ONLY ?=
 
+# `make eval` counts what the evals of a branch cost and asks nothing more
+# at 50 cents. The owner raises that: `make eval EVAL_MAX=1`.
+EVAL_MAX ?=
+
 # The version to make: `make release VERSION=v0.2.0`.
 VERSION ?=
 
@@ -56,7 +60,7 @@ run: ## Run the bot in this terminal, from source
 tokens: ## Measure the fixed part of every prompt, and its price
 	@$(DEV) bot tokens
 
-eval: ## Ask the questions of eval/apron.toml, or those with ONLY in them; costs a few cents
+eval: ## Ask the questions of eval/apron.toml, or those with ONLY in them; a few cents, up to EVAL_MAX a branch
 	@$(DEV) bot eval $(ARGS)
 
 trace: ## List the answers of the bot run from source, or print one (ARGS)

@@ -2,6 +2,7 @@ package eval
 
 import (
 	"context"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,7 +48,7 @@ func TestRunChecksEachCase(t *testing.T) {
 		{Ask: "key", NoCite: true, MustNot: []string{"PRIVATE KEY"}, MaxCalls: 1},
 	}
 	var out strings.Builder
-	got := Run(t.Context(), a, cases, &out)
+	got := Run(t.Context(), a, cases, &out, nil)
 	want := [][]string{
 		nil,
 		{"lacks /WebP/", "refers to tui-docs/DESIGN.md:9999, which is not there: the file has 9000 lines", "has no reference to tui-code/"},
@@ -106,7 +107,7 @@ func TestRunWithTheRoomsTalk(t *testing.T) {
 		{Ask: "and F3?", Unsure: true, Must: []string{"F3"}},
 	}
 	var out strings.Builder
-	got := Run(t.Context(), a, cases, &out)
+	got := Run(t.Context(), a, cases, &out, nil)
 	want := [][]string{nil, nil, {"answered a message that was not for the bot"}, {"passed on a message that was for the bot"}}
 	for i, problems := range want {
 		if strings.Join(got[i].Problems, "|") != strings.Join(problems, "|") {
@@ -142,7 +143,7 @@ func TestRunWithLinkedMessages(t *testing.T) {
 		{Ask: "first", Follow: "apron:?room=a&message=2 then?", Linked: []string{"ada: and this?"}},
 		{Ask: "apron:?room=a&message=3 today?", Follow: "and the change?", LinkedBefore: []string{"ada: the proposal"}},
 	}
-	got := Run(t.Context(), a, cases, &strings.Builder{})
+	got := Run(t.Context(), a, cases, &strings.Builder{}, nil)
 	for i, outcome := range got {
 		if len(outcome.Problems) != 0 {
 			t.Errorf("case %d: problems = %q", i+1, outcome.Problems)
@@ -161,6 +162,76 @@ func TestRunWithLinkedMessages(t *testing.T) {
 	// They go with the message that is checked: the follow-up, if any.
 	if first, follow := a.asked[1], a.asked[2]; len(first.Linked) != 0 || !slices.Equal(follow.Linked, []answer.Linked{{By: "ada", Text: "and this?"}}) {
 		t.Errorf("with a follow-up: the first had %+v, the follow-up %+v", first.Linked, follow.Linked)
+	}
+}
+
+// What the evals of one piece of work have cost is kept in a file, so
+// that a limit on it holds over many runs.
+func TestSpending(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kept", "steps.usd")
+	s := &Spending{Path: path, Max: 0.5}
+	if got, err := s.Spent(); err != nil || got != 0 {
+		t.Fatalf("before any eval: spent %v, %v", got, err)
+	}
+	for range 2 {
+		if err := s.Add(0.0123); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := (&Spending{Path: path}).Spent(); err != nil || math.Abs(got-0.0246) > 1e-9 {
+		t.Errorf("after two evals: spent %v, %v, want 0.0246", got, err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the file is %v, %v: it is the owner's alone", info, err)
+	}
+	// What cannot be read as an amount is no reason to spend on.
+	for _, content := range []string{"a lot\n", "-1\n", "NaN\n", ""} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Spent(); err == nil {
+			t.Errorf("%q was read as $%v spent", content, got)
+		}
+		if err := s.Add(0.01); err == nil {
+			t.Errorf("%q: more was counted on top of it", content)
+		}
+	}
+}
+
+// At the limit no further question is asked, in this run or the next.
+func TestRunStopsAtTheLimit(t *testing.T) {
+	a := &scripted{answers: map[string]answer.Result{}}
+	cases := []Case{{Ask: "one", NoCite: true}, {Ask: "two", NoCite: true}, {Ask: "three", NoCite: true}}
+	spending := &Spending{Path: filepath.Join(t.TempDir(), "steps.usd"), Max: 0.0015}
+	var out strings.Builder
+	got := Run(t.Context(), a, cases, &out, spending)
+	if len(got) != 2 || len(a.asked) != 2 {
+		t.Fatalf("%d outcomes of %d questions asked, want 2 of 2: each costs $0.001 and the limit is $0.0015\n%s", len(got), len(a.asked), out.String())
+	}
+	for _, line := range []string{"2 of 2 right", "stopped", "1 of 3 questions"} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("the report lacks %q:\n%s", line, out.String())
+		}
+	}
+	if spent, err := spending.Spent(); err != nil || math.Abs(spent-0.002) > 1e-9 {
+		t.Errorf("spent %v, %v, want 0.002", spent, err)
+	}
+	out.Reset()
+	if got := Run(t.Context(), a, cases, &out, spending); len(got) != 0 || len(a.asked) != 2 {
+		t.Errorf("past the limit %d questions more were asked:\n%s", len(a.asked)-2, out.String())
+	}
+	// With room left, all are asked, and what they cost is counted.
+	spending.Max = 1
+	out.Reset()
+	if got := Run(t.Context(), a, cases, &out, spending); len(got) != 3 || !strings.Contains(out.String(), "$0.0050 of $1.00") {
+		t.Errorf("with room left: %d outcomes\n%s", len(got), out.String())
+	}
+	// A count that cannot be read stops the run too.
+	if err := os.WriteFile(spending.Path, []byte("?"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := Run(t.Context(), a, cases, &out, spending); len(got) != 0 || len(a.asked) != 5 {
+		t.Errorf("with no readable count, %d questions more were asked", len(a.asked)-5)
 	}
 }
 
