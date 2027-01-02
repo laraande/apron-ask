@@ -164,6 +164,29 @@ func TestRunWithLinkedMessages(t *testing.T) {
 	}
 }
 
+// One question can be asked again by a piece of its text.
+func TestOnly(t *testing.T) {
+	cases := []Case{
+		{Ask: "How do I jump to another room?"},
+		{Ask: "What limits a picture preview?", Follow: "Which of those can I change?"},
+		{Ask: "On what date will apron-tui 2.0 be released?"},
+	}
+	for text, want := range map[string]string{
+		"2.0 BE released": "On what date will apron-tui 2.0 be released?",
+		"which of THOSE":  "What limits a picture preview?",
+		"o":               "How do I jump to another room?|What limits a picture preview?|On what date will apron-tui 2.0 be released?",
+		"lunch":           "",
+	} {
+		var asks []string
+		for _, c := range Only(cases, text) {
+			asks = append(asks, c.Ask)
+		}
+		if got := strings.Join(asks, "|"); got != want {
+			t.Errorf("Only(%q) = %q, want %q", text, got, want)
+		}
+	}
+}
+
 func TestLoad(t *testing.T) {
 	dir := t.TempDir()
 	write := func(content string) string {

@@ -1,6 +1,7 @@
 # Questions about the Apron projects whose right answers are known, for
 #
 #   apron-ask eval eval/apron.toml
+#   apron-ask eval --only "2.0 be released"     one question again
 #
 # Run it after a change to the prompt, the model or the pinned files. Each
 # run asks the model, so it costs a few cents and counts toward the day's cap.

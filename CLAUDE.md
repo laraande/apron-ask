@@ -69,7 +69,8 @@ make vuln     # govulncheck, as CI runs it
 - The tests start an Apron server in the process and script the model. They
   need no network, no key and no money. Keep it so: no test calls the API.
 - `make eval` asks the model real questions and costs a few cents: ask before
-  running it. `make tokens` needs a key too, but only counts the prompt and
+  running it. `make eval ONLY=<text>` asks only the questions with that text
+  in them. `make tokens` needs a key too, but only counts the prompt and
   runs no model.
 - `make release` tags `main` and pushes the tag: run it only when the owner
   asks for that version. `make ready` checks the same and changes nothing.

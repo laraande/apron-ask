@@ -64,6 +64,19 @@ type Case struct {
 
 // said is the room's talk of a case, and whether each line names who
 // said it.
+// Only is the cases whose question, or follow-up, has text in it, without
+// regard to case: for asking one again after a change.
+func Only(cases []Case, text string) []Case {
+	text = strings.ToLower(text)
+	var chosen []Case
+	for _, c := range cases {
+		if strings.Contains(strings.ToLower(c.Ask), text) || strings.Contains(strings.ToLower(c.Follow), text) {
+			chosen = append(chosen, c)
+		}
+	}
+	return chosen
+}
+
 func (c Case) linked() ([]answer.Linked, bool) { return links(c.Linked) }
 
 func (c Case) linkedBefore() ([]answer.Linked, bool) { return links(c.LinkedBefore) }

@@ -244,20 +244,47 @@ func run() int {
 
 // evaluate asks the questions of a file, and says which answers are not
 // what the file says they must be.
+// evalArgs reads the arguments of the eval command: the file of cases, and
+// with --only the text that the questions to ask have in them.
+func evalArgs(args []string) (path, only string, ok bool) {
+	path = "eval/apron.toml"
+	named := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		text, given := strings.CutPrefix(strings.TrimPrefix(arg, "-"), "-only=")
+		switch {
+		case given:
+			only = text
+		case arg == "--only" || arg == "-only":
+			if i++; i == len(args) {
+				return "", "", false
+			}
+			only = args[i]
+		case strings.HasPrefix(arg, "-") || named:
+			return "", "", false
+		default:
+			path, named = arg, true
+		}
+	}
+	return path, only, true
+}
+
 func evaluate(ctx context.Context, a answer.Answerer, args []string) int {
-	path := "eval/apron.toml"
-	switch len(args) {
-	case 0:
-	case 1:
-		path = args[0]
-	default:
-		fmt.Fprintln(os.Stderr, "usage: apron-ask eval [file]")
+	path, only, ok := evalArgs(args)
+	if !ok {
+		fmt.Fprintln(os.Stderr, "usage: apron-ask eval [--only text] [file]")
 		return 2
 	}
 	cases, err := eval.Load(path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
+	}
+	if only != "" {
+		if cases = eval.Only(cases, only); len(cases) == 0 {
+			fmt.Fprintf(os.Stderr, "eval: no question in %s has %q in it\n", path, only)
+			return 2
+		}
 	}
 	for _, outcome := range eval.Run(ctx, a, cases, os.Stdout) {
 		if len(outcome.Problems) > 0 {
