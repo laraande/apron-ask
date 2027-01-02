@@ -71,6 +71,11 @@ message's menu puts the link on your clipboard.
 
 - It is short: the rules it works under ask for under 15 lines, and never
   over 25.
+- Something to do that takes more than one action comes as numbered steps,
+  one action each, after a line that says what they achieve. A step says
+  where before what: "In the Preferences (`F2`), press `e`." What is no
+  step, such as a default or a limit, comes after them. The layout follows
+  the procedures of Google's developer documentation style guide.
 - It cites where each fact came from as `folder/path:line`, such as
   `tui-docs/KEYS.md:112`. The folder names are the ones in the bot's
   configuration.

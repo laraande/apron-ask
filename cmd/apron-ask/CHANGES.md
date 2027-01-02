@@ -7,6 +7,8 @@ heading that is the version's tag, and a few short lines. Newest first.
 
 ## v0.1.7
 
+- Instructions that take more than one action now come as numbered steps,
+  one action each.
 - What a message linked to stays with the conversation: your next messages
   there are read against it too, so "what would that change touch?" needs no
   second link.
