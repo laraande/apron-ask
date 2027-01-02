@@ -80,7 +80,9 @@ message's menu puts the link on your clipboard.
   `tui-docs/KEYS.md:112`. The folder names are the ones in the bot's
   configuration.
 - Under the answer, "On GitHub:" lists a link for each of those references:
-  the same lines of the file on GitHub, at the commit the bot read. The bot
+  the same lines of the file on GitHub, at the commit the bot read, which
+  GitHub shows marked. References to lines of one file that are near each
+  other share one link, from the first of their lines to the last. The bot
   makes these links itself, from references it has checked. A reference to
   a line or a file that is not there gets none.
 - When the docs and code do not cover the question, it says so instead of

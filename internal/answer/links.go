@@ -24,9 +24,10 @@ const (
 var theLinks = regexp.MustCompile(`\n\n` + regexp.QuoteMeta(linksHead) + `(?:\n- \[[^\]\n]+\]\(https://github\.com/[^)\s]+\))+\s*$`)
 
 // linked returns an answer with a list under it of where its references
-// can be read on GitHub: one link for each reference that is there, in
-// the order they come in the answer. An answer with no such reference is
-// returned as it is.
+// can be read on GitHub: a link for each reference that is there, and one
+// for those to lines of a file that are near each other (sources.Joined).
+// A file comes where the answer first names it. An answer with no such
+// reference is returned as it is.
 //
 // The list is the bot's and not the model's: each address is made by the
 // sources from a reference they have checked (sources.Web), so a link
@@ -35,13 +36,13 @@ var theLinks = regexp.MustCompile(`\n\n` + regexp.QuoteMeta(linksHead) + `(?:\n-
 func linked(text string, src *sources.Set, cites []sources.Cite) string {
 	var list strings.Builder
 	n := 0
-	for _, cite := range cites {
-		if !cite.OK || n == maxLinks {
-			continue
+	for _, ref := range sources.Joined(cites) {
+		if n == maxLinks {
+			break
 		}
 		// Nothing shaped like a token is posted, not even as a file's name.
-		if address := src.Web(cite.Ref); address != "" && !secret.MatchString(cite.Ref+" "+address) {
-			list.WriteString("\n- [" + cite.Ref + "](" + address + ")")
+		if address := src.Web(ref); address != "" && !secret.MatchString(ref+" "+address) {
+			list.WriteString("\n- [" + ref + "](" + address + ")")
 			n++
 		}
 	}

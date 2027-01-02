@@ -47,9 +47,34 @@ func TestReferencesAreLinkedUnderTheAnswer(t *testing.T) {
 	if want := strings.Replace(written, "[this](https://evil.example/x)", "this (`https://evil.example/x`)", 1); body != want {
 		t.Errorf("the answer above the list\n got %q\nwant %q", body, want)
 	}
-	// One link for each reference that is there, in the order they came,
-	// and none for a line or a file that is not.
+	// A link for each reference that is there, its file where the answer
+	// first names it, and none for a line or a file that is not.
 	want := "- [docs/KEYS.md:3](" + keysLink + ")\n- [docs/GUIDE.md:3-5](" + guideLink + ")"
+	if list != want {
+		t.Errorf("the list of links\n got %q\nwant %q", list, want)
+	}
+	if got := Unlinked(text); got != body {
+		t.Errorf("Unlinked\n got %q\nwant %q", got, body)
+	}
+}
+
+// References to lines of one file that are near each other share a link,
+// to the lines from the first to the last.
+func TestNearReferencesShareALink(t *testing.T) {
+	written := "Rooms are in the sidebar (docs/GUIDE.md:5). Ctrl+O finds one (docs/KEYS.md:3). " +
+		"That is under Rooms (docs/GUIDE.md:3), in the guide (docs/GUIDE.md:1-3)."
+	b := newBench(t, Config{Links: true}, reply("end_turn", "", textBlock(written)))
+	onGitHub(t, b)
+	text, err := b.ask(t.Context(), Request{Text: "How do I find a room?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, list, _ := strings.Cut(text, "\n\nOn GitHub:\n")
+	if body != written {
+		t.Errorf("the answer above the list\n got %q\nwant %q", body, written)
+	}
+	want := "- [docs/GUIDE.md:1-5](https://github.com/someone/client/blob/ab12ab12ab12/docs/GUIDE.md?plain=1#L1-L5)\n" +
+		"- [docs/KEYS.md:3](" + keysLink + ")"
 	if list != want {
 		t.Errorf("the list of links\n got %q\nwant %q", list, want)
 	}

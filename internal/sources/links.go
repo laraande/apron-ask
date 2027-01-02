@@ -1,12 +1,14 @@
 package sources
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -17,6 +19,57 @@ import (
 // none of that is kept.
 var github = regexp.MustCompile(`^(?:https://(?:[^@/\s]+@)?github\.com/|ssh://git@github\.com/|git@github\.com:)` +
 	`([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9][A-Za-z0-9_.-]*?)(?:\.git)?/?$`)
+
+// near is how many lines may lie between two references to one file for
+// Joined to make one of them: less than a screen of GitHub's, so that
+// the lines it marks are still read together.
+const near = 20
+
+// Joined returns the good references among cites, fewer where that can
+// be: references to lines of one file that are the same, overlap or lie
+// near each other come as one, to the lines from the first to the last.
+// The files are in the order the cites first name them, and the lines of
+// a file from its top.
+func Joined(cites []Cite) []string {
+	type span struct{ first, last int }
+	var files []string
+	spans := map[string][]span{}
+	for _, c := range cites {
+		m := cite.FindStringSubmatch(c.Ref)
+		if !c.OK || m == nil || m[0] != c.Ref {
+			continue
+		}
+		first, _ := strconv.Atoi(m[2])
+		last, _ := strconv.Atoi(m[3])
+		if _, named := spans[m[1]]; !named {
+			files = append(files, m[1])
+		}
+		spans[m[1]] = append(spans[m[1]], span{first, max(first, last)})
+	}
+	var refs []string
+	for _, file := range files {
+		add := func(s span) {
+			if s.last > s.first {
+				refs = append(refs, fmt.Sprintf("%s:%d-%d", file, s.first, s.last))
+				return
+			}
+			refs = append(refs, fmt.Sprintf("%s:%d", file, s.first))
+		}
+		of := spans[file]
+		slices.SortFunc(of, func(a, b span) int { return cmp.Compare(a.first, b.first) })
+		at := of[0]
+		for _, next := range of[1:] {
+			if next.first-at.last > near {
+				add(at)
+				at = next
+				continue
+			}
+			at.last = max(at.last, next.last)
+		}
+		add(at)
+	}
+	return refs
+}
 
 // Web returns where a reference to the sources, such as docs/KEYS.md:12 or
 // docs/KEYS.md:12-20, can be read on the web: those lines of the file on
